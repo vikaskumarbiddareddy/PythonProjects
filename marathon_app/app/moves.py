@@ -1,4 +1,4 @@
-"""Moving workouts within their week.
+"""Moving workouts to another day, up to a week ahead.
 
 Every plan day is one row keyed by date, so a move exchanges the *content* of two
 rows (what is planned) and leaves the dates alone:
@@ -8,9 +8,9 @@ rows (what is planned) and leaves the dates alone:
            and the workout's old day becomes rest, so the week's total goes down.
 
 Before a row first changes, its content is saved in `original`, which is what
-"undo this week's moves" restores. Moves stay inside one week, never go into the
-past (except accepting a run Garmin already found), and never touch a race or a
-day that has been logged.
+"undo moves" restores. Moves reach at most MOVE_DAYS ahead of today (so they can
+cross into next week), never go into the past (except accepting a run Garmin
+already found), and never touch a race or a day that has been logged.
 """
 
 import json
@@ -19,6 +19,7 @@ from datetime import date, timedelta
 CONTENT = ("kind", "title", "steps", "shoe", "planned_km", "notes", "test_distance_km",
            "garmin_workout_id", "replaced")
 HARD = {"quality", "test", "long", "race"}
+MOVE_DAYS = 7
 REST_CONTENT = {"kind": "rest", "title": "Rest day", "steps": "[]", "shoe": None, "planned_km": 0.0,
                 "test_distance_km": None, "garmin_workout_id": None, "replaced": None}
 
@@ -81,19 +82,27 @@ def _warning(conn, day: str) -> str | None:
             first, second = sorted([(d, r["title"]), (other, n["title"])])
             return (f"Hard days back to back: {first[1]} ({first[0]:%a}) and {second[1]} ({second[0]:%a}). "
                     "Keep the next run very easy.")
+    for ahead in (1, 2):
+        race = conn.execute("SELECT title FROM workouts WHERE date = ? AND kind = 'race'",
+                            ((d + timedelta(days=ahead)).isoformat(),)).fetchone()
+        if race:
+            return f"Only {ahead} day{'s' if ahead > 1 else ''} before {race['title'].lower()}: keep it short and easy."
     return None
 
 
 def options(conn, src_day: str, today: date) -> list[dict]:
-    """Days this workout can move to: the rest of its week from today, minus races and logged days."""
+    """Days this workout can move to: today up to MOVE_DAYS ahead, minus races and logged days."""
     src = _row(conn, src_day)
     _check_source(src)
-    rows = conn.execute("SELECT * FROM workouts WHERE week = ? ORDER BY date", (src["week"],)).fetchall()
+    last = today + timedelta(days=MOVE_DAYS)
+    rows = conn.execute("SELECT * FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date",
+                        (today.isoformat(), last.isoformat())).fetchall()
     out = []
     for r in map(dict, rows):
-        if r["date"] == src_day or date.fromisoformat(r["date"]) < today or r["kind"] == "race" or _logged(r):
+        if r["date"] == src_day or r["kind"] == "race" or _logged(r):
             continue
         out.append({"date": r["date"], "kind": r["kind"], "title": r["title"],
+                    "other_week": r["week"] != src["week"],
                     "modes": ["swap"] if r["kind"] == "rest" else ["replace", "swap"]})
     return out
 
@@ -103,8 +112,8 @@ def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: b
     the follow-up calendar actions: ("push", date) to re-send, ("delete", workout_id) to remove."""
     src, dst = _row(conn, src_day), _row(conn, dst_day)
     _check_source(src)
-    if src["week"] != dst["week"]:
-        raise MoveError("Workouts can only move within their week")
+    if date.fromisoformat(dst_day) > today + timedelta(days=MOVE_DAYS):
+        raise MoveError(f"Workouts can move at most {MOVE_DAYS} days ahead")
     if src_day == dst_day:
         raise MoveError("Pick a different day")
     if date.fromisoformat(dst_day) < today and not allow_past:
@@ -145,11 +154,25 @@ def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: b
 
 
 def undo_week(conn, week: int) -> dict:
-    """Restore every moved day of a week to its original plan, if none of them is logged yet."""
-    rows = [dict(r) for r in conn.execute(
-        "SELECT * FROM workouts WHERE week = ? AND original IS NOT NULL ORDER BY date", (week,))]
+    """Restore every moved day of a week to its original plan, if none of them is logged yet.
+
+    Days in other weeks that took part in the same moves are restored too, so a workout
+    moved into next week never ends up planned twice.
+    """
+    rows = {r["date"]: dict(r) for r in conn.execute(
+        "SELECT * FROM workouts WHERE week = ? AND original IS NOT NULL", (week,))}
     if not rows:
         raise MoveError("Nothing was moved this week")
+    pending = list(rows.values())
+    while pending:
+        for linked in (pending.pop()[k] for k in ("moved_from", "moved_to")):
+            if linked and linked not in rows:
+                r = conn.execute("SELECT * FROM workouts WHERE date = ? AND original IS NOT NULL",
+                                 (linked,)).fetchone()
+                if r:
+                    rows[linked] = dict(r)
+                    pending.append(rows[linked])
+    rows = sorted(rows.values(), key=lambda r: r["date"])
     if any(_logged(r) for r in rows):
         raise MoveError("A moved workout is already logged, so the moves can't be undone")
     actions = []
@@ -166,16 +189,16 @@ def undo_week(conn, week: int) -> dict:
 def pending_missed(conn, today: date) -> dict | None:
     """The shortcut offered on today's card after a missed run.
 
-    Offered when the missed run is the last one before today in the same week, with only
-    rest days in between ("until the next run"), and today is a rest day (swap) or, for a
-    missed long run, today's run gives way to it (replace).
+    Offered when the missed run is the last one before today, with only rest days in
+    between ("until the next run"), and today is a rest day (swap) or, for a missed long
+    run, today's run gives way to it (replace). This works across a week boundary, e.g.
+    Sunday's recovery run done on Monday.
     """
     t = conn.execute("SELECT * FROM workouts WHERE date = ?", (today.isoformat(),)).fetchone()
     if not t or _logged(dict(t)) or t["kind"] == "race":
         return None
     t = dict(t)
-    for r in conn.execute("SELECT * FROM workouts WHERE week = ? AND date < ? ORDER BY date DESC",
-                          (t["week"], t["date"])):
+    for r in conn.execute("SELECT * FROM workouts WHERE date < ? ORDER BY date DESC LIMIT 7", (t["date"],)):
         r = dict(r)
         if r["kind"] == "rest":
             continue

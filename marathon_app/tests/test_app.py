@@ -560,16 +560,44 @@ def test_swap_two_runs_and_back_to_back_warning(client):
 
 def test_move_rules(client):
     t = "2026-11-11"
-    assert _move(client, "2026-11-12", "2026-11-16", t=t).status_code == 400  # next week
+    assert _move(client, "2026-11-12", "2026-11-19", t=t).status_code == 400  # more than 7 days ahead
     assert _move(client, "2026-11-12", "2026-11-09", t=t).status_code == 400  # into the past
     assert _move(client, "2026-11-11", "2026-11-13", t=t).status_code == 400  # rest day as source
-    assert _move(client, "2026-12-06", "2026-12-05", t=t).status_code == 400  # race is fixed
-    assert _move(client, "2026-12-05", "2026-12-06", "replace", t=t).status_code == 400  # can't replace a race
+    near_race = "2026-12-04"
+    assert _move(client, "2026-12-06", "2026-12-07", t=near_race).status_code == 400  # race is fixed
+    assert _move(client, "2026-12-05", "2026-12-06", "replace", t=near_race).status_code == 400  # can't replace it
     client.post(f"/api/workouts/2026-11-12/log?today={t}", json={"status": "done"})
     assert _move(client, "2026-11-12", "2026-11-13", t=t).status_code == 400  # already logged
     opts = client.get(f"/api/workouts/2026-11-14/move-options?today={t}").json()["options"]
-    assert [(o["date"], o["modes"]) for o in opts] == [
-        ("2026-11-11", ["swap"]), ("2026-11-13", ["swap"]), ("2026-11-15", ["replace", "swap"])]
+    assert [(o["date"], o["modes"], o["other_week"]) for o in opts] == [
+        ("2026-11-11", ["swap"], False), ("2026-11-13", ["swap"], False),
+        ("2026-11-15", ["replace", "swap"], False), ("2026-11-16", ["swap"], True),
+        ("2026-11-17", ["replace", "swap"], True), ("2026-11-18", ["swap"], True)]
+
+
+def test_move_into_next_week_and_undo_both(client):
+    t = "2026-11-15"  # Sunday of week 3
+    w3 = client.get(f"/api/week?week=3&today={t}").json()["planned_km"]
+    w4 = client.get(f"/api/week?week=4&today={t}").json()["planned_km"]
+    assert _move(client, "2026-11-15", "2026-11-16", t=t).status_code == 200  # Sun recovery -> Mon
+    assert _week(client, t, 4)["2026-11-16"]["title"] == "Recovery 5 km"
+    assert client.get(f"/api/week?week=3&today={t}").json()["planned_km"] == pytest.approx(w3 - 5)
+    assert client.get(f"/api/week?week=4&today={t}").json()["planned_km"] == pytest.approx(w4 + 5)
+    # Undo from either week restores both, so the run is never planned twice.
+    assert client.post(f"/api/weeks/4/undo-moves?today={t}", headers=JSON).status_code == 200
+    assert _week(client, t)["2026-11-15"]["title"] == "Recovery 5 km"
+    assert _week(client, t, 4)["2026-11-16"]["kind"] == "rest"
+    assert _week(client, t, 4)["2026-11-16"]["original"] is None
+
+
+def test_missed_sunday_run_offered_on_monday(client):
+    d = client.get("/api/dashboard?today=2026-11-16").json()
+    assert d["missed"]["date"] == "2026-11-15" and d["missed"]["mode"] == "swap"
+
+
+def test_warning_close_to_race(client):
+    r = _move(client, "2026-12-01", "2026-12-04", t="2026-12-01")  # Tue sharpener to Fri before Sun race
+    assert r.json()["warning"] == "Only 2 days before half marathon race: keep it short and easy."
 
 
 def test_undo_week_moves(client):
