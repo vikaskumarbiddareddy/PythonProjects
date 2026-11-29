@@ -197,10 +197,11 @@ async function showMoveOptions(card, day) {
   if (!panel.hidden) { panel.hidden = true; return; }
   const { options } = await api(`/api/workouts/${day}/move-options`);
   panel.innerHTML = !options.length
-    ? `<p class="muted small">No free day left in this week.</p>`
-    : `<p class="small muted">Move within this week to:</p>` + options.map((o) => `
+    ? `<p class="muted small">No free day in the next 7 days.</p>`
+    : `<p class="small muted">Move to a day in the next 7 days:</p>` + options.map((o) => `
       <div class="move-opt">
-        <div><b>${fmtDate(o.date)}</b><div class="muted small">${o.kind === "rest" ? "Rest day" : esc(o.title)}</div></div>
+        <div><b>${fmtDate(o.date)}</b>${o.other_week ? ` <span class="chip">next week</span>` : ""}
+          <div class="muted small">${o.kind === "rest" ? "Rest day" : esc(o.title)}</div></div>
         <div class="row" style="gap:6px">
           ${o.kind === "rest"
             ? `<button class="btn primary" data-act="move-to" data-to="${o.date}" data-mode="swap">Move here</button>`
@@ -209,7 +210,9 @@ async function showMoveOptions(card, day) {
         </div>
       </div>`).join("") +
       (options.some((o) => o.kind !== "rest")
-        ? `<p class="small muted">Replace: that day's run is skipped and the week total drops. Swap: the two runs trade days.</p>` : "");
+        ? `<p class="small muted">Replace: that day's run is skipped and the week total drops. Swap: the two runs trade days.</p>` : "") +
+      (options.some((o) => o.other_week)
+        ? `<p class="small muted">Moving into next week moves its distance there too.</p>` : "");
   panel.hidden = false;
 }
 
@@ -336,7 +339,7 @@ async function renderWeek() {
   }));
   const um = $("#undoMoves", el);
   if (um) um.addEventListener("click", async () => {
-    if (!confirm("Put this week's workouts back on their original days?")) return;
+    if (!confirm("Put this week's moved workouts back on their original days? Days in other weeks that were part of the same moves are restored too.")) return;
     try {
       const r = await api(`/api/weeks/${d.week}/undo-moves`, { method: "POST" });
       toast(r.garmin_error || "Week restored", r.garmin_error ? 7000 : 2800);
