@@ -463,9 +463,18 @@ def move_options(day: str, today: str | None = None):
             raise HTTPException(400, str(e))
 
 
+@app.get("/api/pull-options")
+def pull_options(today: str | None = None):
+    """Later workouts that can be brought forward to today."""
+    t = _today(today)
+    with db.connect() as conn:
+        row = conn.execute("SELECT kind, status FROM workouts WHERE date = ?", (t.isoformat(),)).fetchone()
+        return {"today_kind": row["kind"] if row else None, "options": moves.pull_options(conn, t)}
+
+
 class MoveIn(BaseModel):
     to: str
-    mode: str = Field("swap", pattern="^(swap|replace)$")
+    mode: str = Field("swap", pattern="^(swap|replace|add|push)$")
 
 
 @app.post("/api/workouts/{day}/move")

@@ -6,6 +6,9 @@ rows (what is planned) and leaves the dates alone:
 - swap:    the two days trade content (a run and a rest day, or two runs).
 - replace: the workout takes over a day that had another run; that run is dropped
            and the workout's old day becomes rest, so the week's total goes down.
+- add:     both workouts on one day, combined into a single session.
+- push:    the day's run moves to the next day, and so on, until a rest day
+           (or the workout's own emptied day) absorbs the shift.
 
 Before a row first changes, its content is saved in `original`, which is what
 "undo moves" restores. Moves reach at most MOVE_DAYS ahead of today (so they can
@@ -20,6 +23,10 @@ CONTENT = ("kind", "title", "steps", "shoe", "planned_km", "notes", "test_distan
            "garmin_workout_id", "replaced")
 HARD = {"quality", "test", "long", "race"}
 MOVE_DAYS = 7
+PULL_DAYS = 21  # how far ahead "do a later workout today" looks
+MODES = ("add", "replace", "push", "swap")
+# For a combined day, the harder session decides the day's kind and shoe.
+KIND_ORDER = ["race", "test", "long", "quality", "easy", "recovery"]
 REST_CONTENT = {"kind": "rest", "title": "Rest day", "steps": "[]", "shoe": None, "planned_km": 0.0,
                 "test_distance_km": None, "garmin_workout_id": None, "replaced": None}
 
@@ -103,8 +110,48 @@ def options(conn, src_day: str, today: date) -> list[dict]:
             continue
         out.append({"date": r["date"], "kind": r["kind"], "title": r["title"],
                     "other_week": r["week"] != src["week"],
-                    "modes": ["swap"] if r["kind"] == "rest" else ["replace", "swap"]})
+                    "modes": ["swap"] if r["kind"] == "rest" else list(MODES)})
     return out
+
+
+def pull_options(conn, today: date) -> list[dict]:
+    """Later workouts that can be brought forward to today."""
+    rows = conn.execute("SELECT * FROM workouts WHERE date > ? AND date <= ? ORDER BY date",
+                        (today.isoformat(), (today + timedelta(days=PULL_DAYS)).isoformat())).fetchall()
+    return [{"date": r["date"], "title": r["title"], "kind": r["kind"], "planned_km": r["planned_km"],
+             "week": r["week"]}
+            for r in map(dict, rows) if r["kind"] not in ("rest", "race") and not _logged(r)]
+
+
+def _combine(first: dict, second: dict) -> dict:
+    """Two workouts as one session on the same day: first's steps, then second's."""
+    lead = min(first, second, key=lambda c: KIND_ORDER.index(c["kind"]) if c["kind"] in KIND_ORDER else 99)
+    notes = " ".join(n for n in (first["notes"], second["notes"]) if n)
+    return {
+        "kind": lead["kind"], "title": f"{first['title']} + {second['title']}",
+        "steps": json.dumps(json.loads(first["steps"]) + json.loads(second["steps"])),
+        "shoe": lead["shoe"], "planned_km": round(first["planned_km"] + second["planned_km"], 1),
+        "notes": notes, "test_distance_km": first["test_distance_km"] or second["test_distance_km"],
+        "garmin_workout_id": None, "replaced": None,
+    }
+
+
+def _push_chain(conn, src_day: str, dst_day: str) -> list[dict]:
+    """Days from dst_day onward whose runs shift one day later, ending at the free day that absorbs them."""
+    chain, d = [], date.fromisoformat(dst_day)
+    for _ in range(MOVE_DAYS + 1):
+        r = _row(conn, d.isoformat())
+        chain.append(r)
+        if r["date"] == src_day or (r is not chain[0] and r["kind"] == "rest"):
+            if _logged(r):
+                break
+            return chain
+        if r["kind"] == "race":
+            raise MoveError(f"Can't push past {r['title'].lower()} on {_dow(r['date'])}")
+        if _logged(r):
+            raise MoveError(f"Can't push into {_dow(r['date'])}: it's already logged")
+        d += timedelta(days=1)
+    raise MoveError("No free day to push the runs into")
 
 
 def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: bool = False) -> dict:
@@ -124,8 +171,8 @@ def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: b
         raise MoveError("That day is already logged")
     if dst["kind"] == "rest":
         mode = "swap"
-    if mode not in ("swap", "replace"):
-        raise MoveError("Choose replace or swap")
+    if mode not in MODES:
+        raise MoveError("Choose add, replace, push or swap")
 
     _save_original(conn, src)
     _save_original(conn, dst)
@@ -133,6 +180,30 @@ def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: b
     if src["garmin_workout_id"]:
         actions.append(("push", dst_day))
     src_content = {k: src[k] for k in CONTENT}
+    emptied = {**REST_CONTENT, "notes": f"Workout moved to {_dow(dst_day)}."}
+    if mode == "push":
+        chain = _push_chain(conn, src_day, dst_day)
+        for r in chain:
+            _save_original(conn, r)
+        # Shift from the far end so each day hands its run to the next one.
+        for prev, nxt in reversed(list(zip(chain, chain[1:]))):
+            _write(conn, nxt["date"], {k: prev[k] for k in CONTENT}, _origin(prev, nxt["date"]), None)
+            if prev["garmin_workout_id"]:
+                actions.append(("push", nxt["date"]))
+        _write(conn, dst_day, src_content, _origin(src, dst_day), None)
+        if chain[-1]["date"] != src_day:
+            _write(conn, src_day, emptied, None, dst_day)
+        return {"warning": _warning(conn, dst_day), "garmin": actions}
+    if mode == "add":
+        # The combined session replaces both watch workouts with one new one.
+        actions = [("delete", r["garmin_workout_id"]) for r in (src, dst) if r["garmin_workout_id"]]
+        first, second = sorted([src_content, {k: dst[k] for k in CONTENT}],
+                               key=lambda c: c is src_content)  # the day's own run first
+        _write(conn, dst_day, _combine(first, second), _origin(src, dst_day), None)
+        _write(conn, src_day, emptied, None, dst_day)
+        if actions:
+            actions.append(("push", dst_day))
+        return {"warning": _warning(conn, dst_day), "garmin": actions}
     if mode == "swap":
         dst_content = {k: dst[k] for k in CONTENT}
         if dst["kind"] == "rest":
@@ -148,7 +219,7 @@ def move(conn, src_day: str, dst_day: str, mode: str, today: date, allow_past: b
             actions.append(("delete", dst["garmin_workout_id"]))
         src_content["replaced"] = dst["title"]
         _write(conn, dst_day, src_content, _origin(src, dst_day), None)
-        _write(conn, src_day, {**REST_CONTENT, "notes": f"Workout moved to {_dow(dst_day)}."}, None, dst_day)
+        _write(conn, src_day, emptied, None, dst_day)
     return {"warning": _warning(conn, dst_day) or (_warning(conn, src_day) if mode == "swap" else None),
             "garmin": actions}
 
@@ -163,15 +234,18 @@ def undo_week(conn, week: int) -> dict:
         "SELECT * FROM workouts WHERE week = ? AND original IS NOT NULL", (week,))}
     if not rows:
         raise MoveError("Nothing was moved this week")
+    # Follow the move links both ways (this day points at another, or another points here).
     pending = list(rows.values())
     while pending:
-        for linked in (pending.pop()[k] for k in ("moved_from", "moved_to")):
-            if linked and linked not in rows:
-                r = conn.execute("SELECT * FROM workouts WHERE date = ? AND original IS NOT NULL",
-                                 (linked,)).fetchone()
-                if r:
-                    rows[linked] = dict(r)
-                    pending.append(rows[linked])
+        r = pending.pop()
+        linked = conn.execute(
+            """SELECT * FROM workouts WHERE original IS NOT NULL
+               AND (date IN (?, ?) OR moved_from = ? OR moved_to = ?)""",
+            (r["moved_from"], r["moved_to"], r["date"], r["date"])).fetchall()
+        for n in map(dict, linked):
+            if n["date"] not in rows:
+                rows[n["date"]] = n
+                pending.append(n)
     rows = sorted(rows.values(), key=lambda r: r["date"])
     if any(_logged(r) for r in rows):
         raise MoveError("A moved workout is already logged, so the moves can't be undone")

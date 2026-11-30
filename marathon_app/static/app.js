@@ -101,9 +101,13 @@ function actualLine(w) {
   return `<div class="actual"><b>${w.garmin_activity_id ? "⌚ From Garmin" : "Logged"}:</b> ${parts.map((p) => `<span>${p}</span>`).join(" · ")}</div>`;
 }
 
-function workoutCard(w, { hero = false, garmin = false } = {}) {
+function workoutCard(w, { hero = false, garmin = false, pull = false } = {}) {
+  const pullButton = pull && w.status === "planned" ? `
+    <button class="btn block" data-act="pull">⤵ Do a later workout today</button>
+    <div class="pull-panel" hidden></div>` : "";
   if (w.kind === "rest") {
-    return `<div class="card"><h2>Rest day</h2><p class="muted">${esc(w.notes || "Recover well.")}</p></div>`;
+    return `<div class="card ${hero ? "hero" : ""}" data-date="${w.date}"><h2>Rest day</h2>
+      <p class="muted">${esc(w.notes || "Recover well.")}</p>${pullButton}</div>`;
   }
   const isTest = Boolean(w.test_distance_km);  // time trials and races: the result updates paces
   return `
@@ -144,6 +148,7 @@ function workoutCard(w, { hero = false, garmin = false } = {}) {
     ${w.kind !== "race" && w.status === "planned" && w.actual_km == null ? `
       <button class="btn block" data-act="move">↔ Move to another day</button>
       <div class="move-panel" hidden></div>` : ""}
+    ${pullButton}
   </div>`;
 }
 
@@ -159,10 +164,20 @@ function bindWorkoutCard(root, onChange) {
         if (act === "move") {
           await showMoveOptions(card, day);
           return;
+        } else if (act === "pull") {
+          await showPullOptions(card);
+          return;
+        } else if (act === "pull-to") {
+          const r = await api(`/api/workouts/${btn.dataset.from}/move`, { method: "POST",
+            body: JSON.stringify({ to: day, mode: btn.dataset.mode }) });
+          const msg = [btn.dataset.mode === "add" ? "Added to today" : "Moved to today", r.warning, r.garmin_error]
+            .filter(Boolean).join(". ");
+          toast(msg, r.warning || r.garmin_error ? 7000 : 2800);
         } else if (act === "move-to") {
           const r = await api(`/api/workouts/${day}/move`, { method: "POST",
             body: JSON.stringify({ to: btn.dataset.to, mode: btn.dataset.mode }) });
-          const msg = [`Moved to ${fmtDate(btn.dataset.to)}`, r.warning, r.garmin_error].filter(Boolean).join(". ");
+          const verb = { add: "Added to", push: "Moved (and pushed the rest along) to" }[btn.dataset.mode] || "Moved to";
+          const msg = [`${verb} ${fmtDate(btn.dataset.to)}`, r.warning, r.garmin_error].filter(Boolean).join(". ");
           toast(msg, r.warning || r.garmin_error ? 7000 : 2800);
           state.openDay = btn.dataset.to;
         } else if (act === "garmin") {
@@ -192,6 +207,18 @@ function bindWorkoutCard(root, onChange) {
   });
 }
 
+const MODE_LABEL = { add: "＋ Add", replace: "Replace", push: "Push ⟶", swap: "Swap" };
+const MODE_HELP = `<p class="small muted">On a day that already has a run —
+  <b>Add</b>: do both that day as one session. <b>Replace</b>: that run is skipped (week total drops).
+  <b>Push</b>: that run moves to the next day, and so on until a rest day. <b>Swap</b>: the two runs trade days.</p>`;
+
+// Buttons for one target day. act/attrs say what a tap does (move this card's workout there,
+// or pull that workout here).
+function modeButtons(kind, modes, act, attrs) {
+  if (kind === "rest") return `<button class="btn primary" data-act="${act}" ${attrs} data-mode="swap">Move here</button>`;
+  return modes.map((m) => `<button class="btn" data-act="${act}" ${attrs} data-mode="${m}">${MODE_LABEL[m]}</button>`).join("");
+}
+
 async function showMoveOptions(card, day) {
   const panel = card.querySelector(".move-panel");
   if (!panel.hidden) { panel.hidden = true; return; }
@@ -202,17 +229,28 @@ async function showMoveOptions(card, day) {
       <div class="move-opt">
         <div><b>${fmtDate(o.date)}</b>${o.other_week ? ` <span class="chip">next week</span>` : ""}
           <div class="muted small">${o.kind === "rest" ? "Rest day" : esc(o.title)}</div></div>
-        <div class="row" style="gap:6px">
-          ${o.kind === "rest"
-            ? `<button class="btn primary" data-act="move-to" data-to="${o.date}" data-mode="swap">Move here</button>`
-            : `<button class="btn" data-act="move-to" data-to="${o.date}" data-mode="replace" title="Skip ${esc(o.title)}">Replace</button>
-               <button class="btn" data-act="move-to" data-to="${o.date}" data-mode="swap">Swap</button>`}
-        </div>
+        <div class="mode-btns">${modeButtons(o.kind, o.modes, "move-to", `data-to="${o.date}"`)}</div>
       </div>`).join("") +
-      (options.some((o) => o.kind !== "rest")
-        ? `<p class="small muted">Replace: that day's run is skipped and the week total drops. Swap: the two runs trade days.</p>` : "") +
+      (options.some((o) => o.kind !== "rest") ? MODE_HELP : "") +
       (options.some((o) => o.other_week)
         ? `<p class="small muted">Moving into next week moves its distance there too.</p>` : "");
+  panel.hidden = false;
+}
+
+async function showPullOptions(card) {
+  const panel = card.querySelector(".pull-panel");
+  if (!panel.hidden) { panel.hidden = true; return; }
+  const { today_kind, options } = await api("/api/pull-options");
+  panel.innerHTML = !options.length
+    ? `<p class="muted small">No later workouts in the next 3 weeks.</p>`
+    : `<p class="small muted">Bring a later workout to today:</p>` + options.map((o) => `
+      <div class="move-opt">
+        <div><b>${fmtDate(o.date)}</b> <span class="chip">W${o.week}</span>
+          <div class="muted small">${esc(o.title)}${o.planned_km ? ` · ${o.planned_km} km` : ""}</div></div>
+        <div class="mode-btns">${today_kind === "rest"
+          ? `<button class="btn primary" data-act="pull-to" data-from="${o.date}" data-mode="swap">Do today</button>`
+          : modeButtons("run", ["add", "replace", "push", "swap"], "pull-to", `data-from="${o.date}"`)}</div>
+      </div>`).join("") + (today_kind !== "rest" ? MODE_HELP.replace("On a day that already has a run", "Today already has a run") : "");
   panel.hidden = false;
 }
 
@@ -272,7 +310,7 @@ async function renderToday() {
   }
   el.innerHTML = `
     ${todayBanners(d)}
-    ${workoutCard(d.workout, { hero: true, garmin: d.garmin_configured })}
+    ${workoutCard(d.workout, { hero: true, garmin: d.garmin_configured, pull: true })}
     ${d.tomorrow ? `<div class="card"><div class="eyebrow">Tomorrow</div>
       <div class="row between" style="margin-top:4px"><h3>${esc(d.tomorrow.title)}</h3>
       <span class="muted small">${d.tomorrow.planned_km ? d.tomorrow.planned_km + " km" : ""}</span></div>
