@@ -21,8 +21,12 @@ starting from a 2:20 half marathon, with a half marathon on Sun Dec 6, working t
   run can be done on Sunday instead of the recovery run.
 - **↔ Move to another day** on any upcoming or missed workout: pick a day up to 7 days ahead (it can
   cross into next week, which then carries that distance).
-  A rest day swaps; a day with a run offers **Replace** (that run is skipped and the week total drops)
-  or **Swap** (the two runs trade days). Races are fixed; logged days and past days can't be used.
+  A rest day swaps; a day with a run offers **＋ Add** (both that day, combined into one session),
+  **Replace** (that run is skipped and the week total drops), **Push** (that run moves to the next
+  day, and on down the line until a rest day absorbs it; it stops at a race or a logged day) or
+  **Swap** (the two runs trade days).
+- **⤵ Do a later workout today** on the Today card lists workouts from the next 3 weeks to bring
+  forward, with the same choices when today already has a run. Races are fixed; logged days and past days can't be used.
   A warning appears when two hard days end up back to back.
 - **Garmin:** a moved workout that was already sent to the watch is re-sent for its new day, and a
   replaced one is removed. A run Garmin finds on a rest day right after a missed workout brings up

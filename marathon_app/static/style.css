@@ -232,3 +232,5 @@ form.inline { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; ali
 .move-opt .btn { min-height: 38px; padding: 6px 12px; }
 .card.banner { border-color: var(--warning); }
 .card.banner p { margin: 0 0 10px; }
+.mode-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.move-opt { flex-wrap: wrap; }

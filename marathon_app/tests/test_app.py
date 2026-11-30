@@ -571,8 +571,8 @@ def test_move_rules(client):
     opts = client.get(f"/api/workouts/2026-11-14/move-options?today={t}").json()["options"]
     assert [(o["date"], o["modes"], o["other_week"]) for o in opts] == [
         ("2026-11-11", ["swap"], False), ("2026-11-13", ["swap"], False),
-        ("2026-11-15", ["replace", "swap"], False), ("2026-11-16", ["swap"], True),
-        ("2026-11-17", ["replace", "swap"], True), ("2026-11-18", ["swap"], True)]
+        ("2026-11-15", ["add", "replace", "push", "swap"], False), ("2026-11-16", ["swap"], True),
+        ("2026-11-17", ["add", "replace", "push", "swap"], True), ("2026-11-18", ["swap"], True)]
 
 
 def test_move_into_next_week_and_undo_both(client):
@@ -658,3 +658,75 @@ def test_plan_revisions_leave_moved_days_alone(tmp_path, monkeypatch):
         conn.execute("DELETE FROM settings WHERE key = 'plan_revision'")
         db._apply_revisions(conn, today=date(2026, 11, 9))
         assert conn.execute("SELECT kind FROM workouts WHERE date = '2026-11-14'").fetchone()["kind"] == "rest"
+
+
+def test_add_as_additional_workout(client):
+    t = "2026-11-09"
+    w = _week(client, t)
+    r = _move(client, "2026-11-12", "2026-11-15", "add", t)  # Thu easy 7 onto Sun recovery 5
+    assert r.status_code == 200
+    after = _week(client, t)
+    sun = after["2026-11-15"]
+    assert sun["title"] == "Recovery 5 km + Easy 7 km + strides"
+    assert sun["planned_km"] == pytest.approx(w["2026-11-15"]["planned_km"] + w["2026-11-12"]["planned_km"])
+    assert sun["kind"] == "easy" and len(sun["steps"]) == len(w["2026-11-15"]["steps"]) + len(w["2026-11-12"]["steps"])
+    assert after["2026-11-12"]["kind"] == "rest"
+    # The week total is unchanged: nothing was dropped.
+    assert sum(x["planned_km"] for x in after.values()) == pytest.approx(sum(x["planned_km"] for x in w.values()))
+
+
+def test_push_moves_existing_run_to_next_day(client):
+    t = "2026-11-09"
+    assert _move(client, "2026-11-10", "2026-11-12", "push", t).status_code == 200  # Tue workout onto Thu
+    w = _week(client, t)
+    assert w["2026-11-12"]["title"] == "Cruise intervals 3 x 1.5 km"
+    assert w["2026-11-13"]["title"] == "Easy 7 km + strides" and w["2026-11-13"]["moved_from"] == "2026-11-12"
+    assert w["2026-11-10"]["kind"] == "rest"
+    assert w["2026-11-14"]["title"].startswith("Long run 15 km")  # stops at the rest day it filled
+
+
+def test_push_cascades_into_next_week_and_undo_restores_all(client):
+    t = "2026-11-09"
+    original = {**_week(client, t), **_week(client, t, 4)}
+    assert _move(client, "2026-11-12", "2026-11-14", "push", t).status_code == 200  # Thu easy onto Sat long
+    w = {**_week(client, t), **_week(client, t, 4)}
+    assert w["2026-11-14"]["title"] == "Easy 7 km + strides"
+    assert w["2026-11-15"]["title"].startswith("Long run 15 km")       # Sat long -> Sun
+    assert w["2026-11-16"]["title"] == "Recovery 5 km"                  # Sun recovery -> Mon (was rest)
+    assert w["2026-11-17"]["title"] == "5K time trial"                  # untouched
+    assert w["2026-11-12"]["kind"] == "rest"
+    assert client.post(f"/api/weeks/3/undo-moves?today={t}", headers=JSON).status_code == 200
+    w = {**_week(client, t), **_week(client, t, 4)}
+    assert all(w[d]["title"] == original[d]["title"] and w[d]["original"] is None for d in original)
+
+
+def test_push_into_own_day_is_a_swap_and_race_blocks(client):
+    t = "2026-11-09"
+    assert _move(client, "2026-11-14", "2026-11-12", "push", t).status_code == 200  # Sat long onto Thu
+    w = _week(client, t)
+    assert w["2026-11-12"]["title"].startswith("Long run") and w["2026-11-13"]["title"] == "Easy 7 km + strides"
+    assert w["2026-11-14"]["kind"] == "rest"  # Thu's run stopped at Fri, the first free day
+    r = _move(client, "2026-12-03", "2026-12-05", "push", "2026-12-01")  # would shove the shakeout onto the race
+    assert r.status_code == 400 and "half marathon race" in r.json()["detail"]
+
+
+def test_pull_later_workout_to_today(client):
+    t = "2026-11-11"  # Wed, a rest day
+    opts = client.get(f"/api/pull-options?today={t}").json()
+    assert opts["today_kind"] == "rest"
+    dates = [o["date"] for o in opts["options"]]
+    assert dates[0] == "2026-11-12" and "2026-11-24" in dates and "2026-12-06" not in dates  # no race
+    assert _move(client, "2026-11-24", t, "swap", t).status_code == 200  # week 5 workout to today
+    assert _week(client, t)[t]["title"] == "Half pace 3 x 2 km"
+    assert _week(client, t, 5)["2026-11-24"]["kind"] == "rest"
+
+
+def test_add_cleans_up_both_garmin_workouts(tmp_path, monkeypatch):
+    from app import db, moves
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "a.db")
+    db.init_db()
+    with db.connect() as conn:
+        conn.execute("UPDATE workouts SET garmin_workout_id = 'a' WHERE date = '2026-11-12'")
+        conn.execute("UPDATE workouts SET garmin_workout_id = 'b' WHERE date = '2026-11-15'")
+        r = moves.move(conn, "2026-11-12", "2026-11-15", "add", date(2026, 11, 9))
+        assert r["garmin"] == [("delete", "a"), ("delete", "b"), ("push", "2026-11-15")]
