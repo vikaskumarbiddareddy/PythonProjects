@@ -6,7 +6,7 @@ rows (what is planned) and leaves the dates alone:
 - swap:    the two days trade content (a run and a rest day, or two runs).
 - replace: the workout takes over a day that had another run; that run is dropped
            and the workout's old day becomes rest, so the week's total goes down.
-- add:     both workouts on one day, combined into a single session.
+- add:     both workouts on one day, kept as two sessions (morning/evening).
 - push:    the day's run moves to the next day, and so on, until a rest day
            (or the workout's own emptied day) absorbs the shift.
 
@@ -123,13 +123,19 @@ def pull_options(conn, today: date) -> list[dict]:
             for r in map(dict, rows) if r["kind"] not in ("rest", "race") and not _logged(r)]
 
 
+def _sessions(c: dict) -> list:
+    """A workout's steps, starting with a session marker (kept as-is if it already has them)."""
+    steps = json.loads(c["steps"])
+    return steps if steps and steps[0]["type"] == "session" else [{"type": "session", "title": c["title"]}, *steps]
+
+
 def _combine(first: dict, second: dict) -> dict:
-    """Two workouts as one session on the same day: first's steps, then second's."""
+    """Two workouts on one day, kept as separate sessions (they go to Garmin as two workouts)."""
     lead = min(first, second, key=lambda c: KIND_ORDER.index(c["kind"]) if c["kind"] in KIND_ORDER else 99)
     notes = " ".join(n for n in (first["notes"], second["notes"]) if n)
     return {
         "kind": lead["kind"], "title": f"{first['title']} + {second['title']}",
-        "steps": json.dumps(json.loads(first["steps"]) + json.loads(second["steps"])),
+        "steps": json.dumps(_sessions(first) + _sessions(second)),
         "shoe": lead["shoe"], "planned_km": round(first["planned_km"] + second["planned_km"], 1),
         "notes": notes, "test_distance_km": first["test_distance_km"] or second["test_distance_km"],
         "garmin_workout_id": None, "replaced": None,

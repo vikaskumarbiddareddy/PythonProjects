@@ -234,3 +234,5 @@ form.inline { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; ali
 .card.banner p { margin: 0 0 10px; }
 .mode-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .move-opt { flex-wrap: wrap; }
+.steps li.session { display: block; padding-top: 12px; color: var(--accent); }
+.steps li.session .muted { display: block; font-size: 13px; }

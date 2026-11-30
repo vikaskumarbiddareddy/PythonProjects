@@ -21,7 +21,8 @@ starting from a 2:20 half marathon, with a half marathon on Sun Dec 6, working t
   run can be done on Sunday instead of the recovery run.
 - **↔ Move to another day** on any upcoming or missed workout: pick a day up to 7 days ahead (it can
   cross into next week, which then carries that distance).
-  A rest day swaps; a day with a run offers **＋ Add** (both that day, combined into one session),
+  A rest day swaps; a day with a run offers **＋ Add** (both that day as two sessions, e.g. morning and
+  evening; they go to the watch as two separate workouts on that date, and the day is logged once),
   **Replace** (that run is skipped and the week total drops), **Push** (that run moves to the next
   day, and on down the line until a rest day absorbs it; it stops at a race or a logged day) or
   **Swap** (the two runs trade days).
