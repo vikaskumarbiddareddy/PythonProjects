@@ -440,10 +440,7 @@ def _garmin_apply(conn, actions: list, today: date) -> str | None:
         zones = _zones(conn, _fitness(conn, _all(conn), today)["vdot"])
         for action, arg in actions:
             if action == "delete":
-                try:
-                    api.delete_workout(arg)
-                except Exception:
-                    pass  # already gone in Garmin Connect
+                garmin.delete_all(api, arg)
             else:
                 w = _get(conn, arg)
                 if w["kind"] != "rest":

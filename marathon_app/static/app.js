@@ -65,7 +65,11 @@ function stepLabel(s) {
 }
 
 function renderSteps(steps) {
-  return `<ul class="steps">${steps.map((s) => s.type === "repeat"
+  const total = steps.filter((s) => s.type === "session").length;
+  let n = 0;
+  return `<ul class="steps">${steps.map((s) => s.type === "session"
+    ? `<li class="session"><b>Session ${++n} of ${total}</b><span class="muted">${esc(s.title)}</span></li>`
+    : s.type === "repeat"
     ? `<li class="repeat"><div class="rep-head">Repeat ${s.reps}×</div><ul>${s.steps.map(stepLi).join("")}</ul></li>`
     : stepLi(s)).join("")}</ul>`;
 }
@@ -125,6 +129,8 @@ function workoutCard(w, { hero = false, garmin = false, pull = false } = {}) {
     ${w.notes ? `<p class="muted small">${esc(w.notes)}</p>` : ""}
     ${w.hr_hint ? `<p class="small muted">♥ ${esc(w.hr_hint)}</p>` : ""}
     ${actualLine(w)}
+    ${w.steps.some((s) => s.type === "session") ? `<p class="small muted">Two sessions: do them together or
+      split them (e.g. morning and evening). On your watch they're separate workouts.</p>` : ""}
     ${renderSteps(w.steps)}
     <div class="btn-row">
       <button class="btn ${w.status === "done" ? "selected primary" : ""}" data-act="done">✓ Done</button>

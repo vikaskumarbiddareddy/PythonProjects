@@ -12,6 +12,7 @@ from garminconnect import Garmin
 from garminconnect.workout import ExecutableStep, RepeatGroup, RunningWorkout, WorkoutSegment
 
 from . import paces
+from .plan import steps_km
 
 TOKEN_DIR = os.environ.get("GARMIN_TOKENS", str(Path(__file__).resolve().parent.parent / "data" / "garmin_tokens"))
 
@@ -80,33 +81,65 @@ def _step(s: dict, order: int, zones: dict) -> tuple[ExecutableStep | RepeatGrou
     ), order + 1
 
 
-def build_workout(w: dict, zones: dict) -> RunningWorkout:
-    """zones: seconds-per-km ranges from paces.zone_paces (including the race goal)."""
-    steps, order = [], 1
+def sessions(w: dict) -> list[tuple[str, list]]:
+    """Split a day's steps into its sessions. A combined day (two workouts added to one day)
+    marks each session's start with a {"type": "session"} step; a normal day is one session."""
+    out, title, current = [], w["title"], []
     for s in w["steps"]:
+        if s["type"] == "session":
+            if current:
+                out.append((title, current))
+            title, current = s["title"], []
+        else:
+            current.append(s)
+    if current:
+        out.append((title, current))
+    return out
+
+
+def delete_all(api: Garmin, ids: str | None) -> None:
+    """Remove the watch workouts behind a stored id ("123" or "123,456" for a two-session day)."""
+    for workout_id in (ids or "").split(","):
+        if workout_id:
+            try:
+                api.delete_workout(workout_id)
+            except Exception:
+                pass  # already deleted in Garmin Connect
+
+
+def build_workout(w: dict, zones: dict, title: str | None = None, steps: list | None = None) -> RunningWorkout:
+    """zones: seconds-per-km ranges from paces.zone_paces (including the race goal).
+    title/steps build one session of a multi-session day; by default the whole day."""
+    if steps is None:
+        steps = [s for s in w["steps"] if s["type"] != "session"]
+    garmin_steps, order = [], 1
+    for s in steps:
         built, order = _step(s, order, zones)
-        steps.append(built)
-    est_s = int(w["planned_km"] * zones["E"][1])
+        garmin_steps.append(built)
     return RunningWorkout(
-        workoutName=f"W{w['week']} {w['title']}"[:80],
+        workoutName=f"W{w['week']} {title or w['title']}"[:80],
         description=f"Shoe: {w['shoe']}. {w['notes']}".strip(),
-        estimatedDurationInSecs=est_s,
+        estimatedDurationInSecs=int(steps_km(steps) * zones["E"][1]),
         workoutSegments=[WorkoutSegment(segmentOrder=1, sportType={"sportTypeId": 1, "sportTypeKey": "running"},
-                                        workoutSteps=steps)],
+                                        workoutSteps=garmin_steps)],
     )
 
 
 def push(api: Garmin, w: dict, zones: dict) -> str:
-    """Upload + schedule a workout, replacing any copy pushed earlier. Returns the Garmin workout id."""
-    if w.get("garmin_workout_id"):
-        try:
-            api.delete_workout(w["garmin_workout_id"])
-        except Exception:
-            pass  # already deleted in Garmin Connect
-    created = api.upload_running_workout(build_workout(w, zones))
-    workout_id = str(created["workoutId"])
-    api.schedule_workout(workout_id, w["date"])
-    return workout_id
+    """Upload + schedule a day's workout, replacing any copy pushed earlier.
+
+    A two-session day becomes two separate watch workouts on the same date (e.g. morning
+    and evening). Returns the Garmin workout id(s), comma-separated.
+    """
+    delete_all(api, w.get("garmin_workout_id"))
+    parts, ids = sessions(w), []
+    for i, (title, steps) in enumerate(parts, start=1):
+        name = title if len(parts) == 1 else f"Session {i} of {len(parts)}: {title}"
+        created = api.upload_running_workout(build_workout(w, zones, name, steps))
+        workout_id = str(created["workoutId"])
+        api.schedule_workout(workout_id, w["date"])
+        ids.append(workout_id)
+    return ",".join(ids)
 
 
 # --- Garmin -> app: completed runs ------------------------------------------

@@ -669,7 +669,8 @@ def test_add_as_additional_workout(client):
     sun = after["2026-11-15"]
     assert sun["title"] == "Recovery 5 km + Easy 7 km + strides"
     assert sun["planned_km"] == pytest.approx(w["2026-11-15"]["planned_km"] + w["2026-11-12"]["planned_km"])
-    assert sun["kind"] == "easy" and len(sun["steps"]) == len(w["2026-11-15"]["steps"]) + len(w["2026-11-12"]["steps"])
+    assert sun["kind"] == "easy"  # two session markers + both workouts' steps
+    assert len(sun["steps"]) == 2 + len(w["2026-11-15"]["steps"]) + len(w["2026-11-12"]["steps"])
     assert after["2026-11-12"]["kind"] == "rest"
     # The week total is unchanged: nothing was dropped.
     assert sum(x["planned_km"] for x in after.values()) == pytest.approx(sum(x["planned_km"] for x in w.values()))
@@ -730,3 +731,48 @@ def test_add_cleans_up_both_garmin_workouts(tmp_path, monkeypatch):
         conn.execute("UPDATE workouts SET garmin_workout_id = 'b' WHERE date = '2026-11-15'")
         r = moves.move(conn, "2026-11-12", "2026-11-15", "add", date(2026, 11, 9))
         assert r["garmin"] == [("delete", "a"), ("delete", "b"), ("push", "2026-11-15")]
+
+
+def test_added_workout_becomes_two_garmin_workouts(client):
+    from app import garmin
+    t = "2026-11-09"
+    _move(client, "2026-11-12", "2026-11-15", "add", t)  # Thu easy 7 onto Sun recovery 5
+    sun = _week(client, t)["2026-11-15"]
+    assert [s["title"] for s in sun["steps"] if s["type"] == "session"] == ["Recovery 5 km", "Easy 7 km + strides"]
+    assert [title for title, _ in garmin.sessions(sun)] == ["Recovery 5 km", "Easy 7 km + strides"]
+
+    class FakeApi:
+        def __init__(self):
+            self.uploaded, self.scheduled, self.deleted = [], [], []
+        def upload_running_workout(self, wk):
+            self.uploaded.append(wk.to_dict())
+            return {"workoutId": 100 + len(self.uploaded)}
+        def schedule_workout(self, wid, day):
+            self.scheduled.append((wid, day))
+        def delete_workout(self, wid):
+            self.deleted.append(wid)
+
+    api = FakeApi()
+    ids = garmin.push(api, {**sun, "garmin_workout_id": "7,8"}, paces.zone_paces(30.3))
+    assert ids == "101,102" and api.deleted == ["7", "8"]
+    assert api.scheduled == [("101", "2026-11-15"), ("102", "2026-11-15")]
+    assert [w["workoutName"] for w in api.uploaded] == [
+        "W3 Session 1 of 2: Recovery 5 km", "W3 Session 2 of 2: Easy 7 km + strides"]
+    # Each watch workout has only its own steps, and the planned total still adds both.
+    assert all(s["stepType"]["stepTypeKey"] != "session" for w in api.uploaded
+               for s in w["workoutSegments"][0]["workoutSteps"])
+    assert sun["planned_km"] == pytest.approx(5 + 6.7)
+
+
+def test_adding_onto_a_two_session_day_keeps_sessions(tmp_path, monkeypatch):
+    import json as _json
+    from app import db, moves
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "s.db")
+    db.init_db()
+    with db.connect() as conn:
+        today = date(2026, 11, 9)
+        moves.move(conn, "2026-11-12", "2026-11-15", "add", today)
+        moves.move(conn, "2026-11-10", "2026-11-15", "add", today)
+        steps = _json.loads(conn.execute("SELECT steps FROM workouts WHERE date = '2026-11-15'").fetchone()["steps"])
+    assert [s["title"] for s in steps if s["type"] == "session"] == [
+        "Recovery 5 km", "Easy 7 km + strides", "Cruise intervals 3 x 1.5 km"]
