@@ -849,3 +849,43 @@ def test_logged_race_today_moves_on_to_the_next(client):
     assert d["next_race"] == {"date": "2027-01-31", "label": "Half", "days": 56}
     h = client.get(f"/api/progress?{t}").json()["half"]
     assert h["date"] == "2027-01-31" and h["goal"] == "1:54:00"
+
+
+# --- races & PRs ------------------------------------------------------------
+
+def test_race_history_and_prs(client):
+    t = "today=2026-12-06"
+    client.post(f"/api/workouts/2026-11-17/log?{t}", json={"status": "done", "test_time": "27:00"})
+    client.post(f"/api/workouts/2026-12-06/log?{t}", json={"status": "done", "test_time": "2:04:37"})
+    from app import db
+    with db.connect() as conn:
+        conn.execute("UPDATE workouts SET avg_hr = 165 WHERE date = '2026-12-06'")
+        conn.execute("UPDATE workouts SET avg_hr = 163 WHERE date = '2026-11-17'")
+    client.post("/api/fitness", json={"date": "2026-11-29", "distance_km": 5, "time": "27:40", "name": "Parkrun"})
+    r = client.get(f"/api/progress?{t}").json()["races"]
+    names = [(x["date"], x["name"], x["kind"], x["time"], x["is_pr"]) for x in r["results"]]
+    assert names == [
+        ("2026-12-06", "Half marathon race", "race", "2:04:37", True),
+        ("2026-11-29", "Parkrun", "race", "27:40", False),
+        ("2026-11-17", "5K time trial", "test", "27:00", True),
+        ("2026-10-26", "Starting point (estimate)", "estimate", "2:20:00", False),
+    ]
+    half, parkrun, tt, _ = r["results"]
+    assert half["pace"] == "5:54" and half["avg_hr"] == 165 and half["faster_by_s"] is None  # estimate isn't a race
+    assert tt["avg_hr"] is None  # time trial HR includes the warm-up, so it isn't shown
+    assert parkrun["faster_by_s"] == -40 and parkrun["manual"] is True
+    assert [(p["distance"], p["time"]) for p in r["prs"]] == [("5K", "27:00"), ("Half marathon", "2:04:37")]
+    # Hand-added races can be removed; plan results can't from here.
+    assert client.delete(f"/api/fitness/{parkrun['id']}", headers=JSON).status_code == 200
+    assert client.delete(f"/api/fitness/{tt['id']}", headers=JSON).status_code == 400
+
+
+def test_new_pr_reports_improvement(client):
+    client.post("/api/fitness", json={"date": "2026-11-20", "distance_km": 10, "time": "58:00", "name": "Trail 10K"})
+    client.post("/api/fitness", json={"date": "2027-01-12", "distance_km": 10, "time": "54:30"})
+    r = client.get("/api/progress?today=2027-01-13").json()["races"]
+    latest = r["results"][0]
+    assert (latest["name"], latest["is_pr"], latest["faster_by_s"]) == ("Race", True, 210)
+    assert ("10K", "54:30") in [(p["distance"], p["time"]) for p in r["prs"]]
+    from app.races import distance_label
+    assert distance_label(15) == "15 km" and distance_label(21.1) == "Half marathon"

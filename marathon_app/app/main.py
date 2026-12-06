@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, garmin, moves, paces, progress
+from . import db, garmin, moves, paces, progress, races
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 APP_KEY = os.environ.get("APP_KEY")
@@ -229,6 +229,7 @@ def progress_view(today: str | None = None):
             "zones": [{"zone": z, "name": paces.ZONE_NAMES[z], "fast": paces.fmt_pace(f), "slow": paces.fmt_pace(s)}
                       for z, (f, s) in _zones(conn, fit["vdot"]).items()],
             "tests": [{**r, "time": paces.fmt_time(r["time_s"]), "vdot": round(r["vdot"], 1)} for r in _tests(conn)],
+            "races": races.history(_tests(conn), {w["date"]: w for w in workouts}),
             "shoes": shoes,
         }
 
@@ -334,6 +335,7 @@ class FitnessIn(BaseModel):
     date: str
     distance_km: float = Field(gt=0, le=50)
     time: str
+    name: str | None = Field(None, max_length=60)
 
 
 @app.post("/api/fitness")
@@ -345,9 +347,19 @@ def add_fitness(body: FitnessIn):
         raise HTTPException(400, str(e))
     with db.connect() as conn:
         conn.execute(
-            "INSERT INTO fitness (date, distance_km, time_s, vdot, source) VALUES (?, ?, ?, ?, 'manual')",
-            (body.date, body.distance_km, time_s, paces.vdot_from_race(body.distance_km, time_s)),
+            "INSERT INTO fitness (date, distance_km, time_s, vdot, source, name) VALUES (?, ?, ?, ?, 'manual', ?)",
+            (body.date, body.distance_km, time_s, paces.vdot_from_race(body.distance_km, time_s),
+             (body.name or "").strip() or None),
         )
+    return {"ok": True}
+
+
+@app.delete("/api/fitness/{entry_id}")
+def delete_fitness(entry_id: int):
+    """Remove a race added by hand (plan results are changed by re-logging the workout)."""
+    with db.connect() as conn:
+        if not conn.execute("DELETE FROM fitness WHERE id = ? AND source = 'manual'", (entry_id,)).rowcount:
+            raise HTTPException(400, "Only races you added by hand can be removed here")
     return {"ok": True}
 
 
