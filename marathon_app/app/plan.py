@@ -33,6 +33,11 @@ HALF_WEEKS = range(3, 8)
 HALF_RACE_WEEK = 6
 HALF_BLOCK_KM = {3: 36, 4: 38, 5: 32, 6: 37, 7: 25}
 
+# Optional second half-marathon race on the Sunday of week 14 (replacing the solo
+# half-marathon test), sharpened in weeks 11-14 and recovered from in week 15.
+# Only the listed days change; the marathon build around them stays as it was.
+HALF2_RACE_WEEK = 14
+
 
 def phase_for(week: int, half: bool = False) -> str:
     if half and week in HALF_WEEKS:
@@ -238,6 +243,30 @@ def _half_block(week: int) -> list[tuple]:
     raise ValueError(week)
 
 
+def _second_half(week: int) -> dict[int, tuple]:
+    """Day specs (offset, kind, title, steps, notes, test_km) that replace the normal plan
+    around the week-14 half-marathon race, keyed by day offset."""
+    specs = {
+        11: [(5, "long", "Long run 21 km, last 5 km @ half pace", [run(16), run(5, "H")],
+              "Finish at your half-marathon goal pace: controlled, not racing.", None)],
+        13: [(1, "quality", "Half pace 3 x 3 km", quality_session([repeat(3, run(3, "H"), jog(150))], 13),
+              "Race pace, relaxed and even.", None),
+             (5, "long", "Race rehearsal 20 km, last 6 km @ half pace", [run(14), run(6, "H")],
+              "Wear your Magic Speed 5 and race kit; practise your drinks and gels.", None)],
+        14: [(1, "quality", "Sharpener 4 x 1 km @ half pace",
+              quality_session([repeat(4, run(1, "H"), jog(90))], 8), "Short and sharp. Race week.", None),
+             (3, "easy", "Easy 6 km", [run(6)], "", None),
+             (5, "easy", "Shakeout 3 km + strides", [run(2), strides(4)], "Loosen up. Lay out your kit.", None),
+             (6, "race", "HALF MARATHON RACE",  [run(21.1, "H")],
+              "First 5 km 5-10 s/km slower than goal, settle into goal pace, push from 16 km if you feel strong. "
+              "Your result resets your marathon paces.", 21.0975)],
+        15: [(1, "easy", "Easy 6 km + strides", [run(5), strides(4)],
+              "Recovery after the race: keep it truly easy.", None),
+             (5, "long", "Long run 20 km", [run(20)], "Easy all the way: the marathon build resumes next week.", None)],
+    }
+    return {spec[0]: spec for spec in specs.get(week, [])}
+
+
 def _shoe_for(kind: str, steps) -> str:
     fast = {"T", "I", "R", "M", "H"}
 
@@ -255,12 +284,13 @@ def _shoe_for(kind: str, steps) -> str:
 
 
 def generate_plan(start: date, race_day: date, first_run: date | None = None,
-                  half_race: date | None = None) -> list[Workout]:
+                  half_race: date | None = None, half_race_2: date | None = None) -> list[Workout]:
     """start must be a Monday; race_day is the Sunday of week 26.
 
     Runs scheduled before first_run become rest days (an easier entry into week 1).
     half_race, if given, must be the Sunday of week 6 and replaces weeks 3-7 with
-    the half-marathon block.
+    the half-marathon block. half_race_2, if given, must be the Sunday of week 14 and
+    adjusts weeks 11-15 around that race.
     """
     if start.weekday() != 0:
         raise ValueError("Plan must start on a Monday")
@@ -268,12 +298,19 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
         raise ValueError("Race day must be the Sunday of the final plan week")
     if half_race and half_race != start + timedelta(weeks=HALF_RACE_WEEK - 1, days=6):
         raise ValueError(f"Half-marathon race must be the Sunday of week {HALF_RACE_WEEK}")
+    if half_race_2 and half_race_2 != start + timedelta(weeks=HALF2_RACE_WEEK - 1, days=6):
+        raise ValueError(f"Second half-marathon race must be the Sunday of week {HALF2_RACE_WEEK}")
 
     workouts: list[Workout] = []
     for i, (week_km, long_km) in enumerate(WEEKS):
         week = i + 1
         monday = start + timedelta(weeks=i)
         phase = phase_for(week, half=bool(half_race))
+        overrides = _second_half(week) if half_race_2 else {}
+        if half_race_2 and week == HALF2_RACE_WEEK:
+            phase = "Half-marathon race week"
+        elif half_race_2 and week == HALF2_RACE_WEEK + 1:
+            phase = "Recovery"
         day = lambda offset: monday + timedelta(days=offset)
 
         rest_km = week_km - long_km
@@ -282,6 +319,8 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
             tue_km, thu_km, sun_km = 8, 6, 0
 
         def add(offset, kind, title, steps=(), notes="", test_km=None):
+            if offset in overrides:
+                offset, kind, title, steps, notes, test_km = overrides[offset]
             if first_run and day(offset) < first_run and kind != "rest":
                 kind, title, steps, notes, test_km = "rest", "Rest day", (), f"Training starts {first_run:%A}.", None
             steps = list(steps)

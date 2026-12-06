@@ -66,6 +66,21 @@ the result resets your training paces for the marathon build that resumes in wee
 Heart rate: easy days show a ceiling (78% of max HR; max estimated from age 36 = 183, editable on
 Progress).
 
+## Jan 31 half marathon (goal 1:54)
+
+The week-14 solo half-marathon test is replaced by the real race on Sun Jan 31, and the weeks around
+it are adjusted. The marathon build continues unchanged before and after:
+
+| Week | Change |
+|---|---|
+| 11 (Jan 4) | Sat long 21 km, last 5 km @ half pace |
+| 12 (Jan 11) | unchanged: 10K test Tue Jan 12 (~51:25 is on track for 1:54) |
+| 13 (Jan 18) | Tue half pace 3 x 3 km; Sat race rehearsal 20 km, last 6 @ half pace |
+| 14 (Jan 25) | Tue 4 x 1 km @ half pace, Thu easy 6, Sat shakeout, **Sun race** |
+| 15 (Feb 1) | Tue easy + strides, Sat 20 km easy (recovery), then the marathon build resumes |
+
+Goal choices on Progress: 1:50 / 1:54 / 1:58 / 2:02. The race result resets marathon paces.
+
 ## How the plan adapts
 
 - Workouts are stored by pace *zone* (Easy, Marathon, Threshold, Interval, Repetition), not fixed paces.
