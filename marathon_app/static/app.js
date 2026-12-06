@@ -538,18 +538,41 @@ async function renderProgress() {
     </div>
 
     <div class="card">
-      <h3>Race &amp; test results</h3>
-      <table style="margin-top:8px"><thead><tr><th>Date</th><th>Distance</th><th>Time</th><th>VDOT</th></tr></thead><tbody>
-        ${d.tests.map((t) => `<tr><td>${fmtDate(t.date, { day: "numeric", month: "short" })}</td><td>${+t.distance_km.toFixed(2)} km</td><td>${t.time}</td><td>${t.vdot}</td></tr>`).join("")}
-      </tbody></table>
-      <details><summary>Add a race result</summary>
-        <form class="inline" id="fitForm" style="margin-top:10px">
+      <h3>🏁 Races &amp; PRs</h3>
+      ${d.races.prs.length ? `<div class="pr-grid">${d.races.prs.map((p) => `
+        <div class="pr"><div class="l">${esc(p.distance)}</div><div class="v">${p.time}</div>
+          <div class="l">${fmtDate(p.date, { day: "numeric", month: "short", year: "2-digit" })}</div></div>`).join("")}</div>` : ""}
+      <ul class="race-list">${d.races.results.map((r) => `
+        <li class="${r.kind === "estimate" ? "estimate" : ""}">
+          <div class="row between">
+            <b>${esc(r.name)}</b>
+            <span class="race-time">${r.time}</span>
+          </div>
+          <div class="row between small muted wrap">
+            <span>${fmtDate(r.date, { day: "numeric", month: "short", year: "numeric" })} · ${esc(r.distance)} ·
+              ${r.kind === "race" ? "🏁 Race" : r.kind === "test" ? "⏱ Time trial" : "Estimate"}</span>
+            <span>${r.pace} /km${r.avg_hr ? ` · ♥ ${r.avg_hr}` : ""} · VDOT ${r.vdot}</span>
+          </div>
+          ${r.is_pr || r.faster_by_s != null || r.manual ? `<div class="row small" style="gap:8px;margin-top:4px">
+            ${r.is_pr ? `<span class="chip pr-chip">🏆 PR</span>` : ""}
+            ${r.faster_by_s > 0 ? `<span class="muted">${fmtDuration(r.faster_by_s)} faster than your previous ${esc(r.distance)}</span>`
+              : r.faster_by_s != null && r.faster_by_s < 0 ? `<span class="muted">${fmtDuration(-r.faster_by_s)} off your best</span>` : ""}
+            ${r.manual ? `<button class="btn link-btn" data-del-race="${r.id}" aria-label="Remove">Remove</button>` : ""}
+          </div>` : ""}
+        </li>`).join("")}</ul>
+      <details><summary>Add another race</summary>
+        <form class="log" id="fitForm" style="margin-top:10px">
+          <label class="full">Name (optional)<input name="name" maxlength="60" placeholder="City 10K"></label>
           <label>Distance<select name="distance_km">
             <option value="5">5K</option><option value="10">10K</option>
-            <option value="21.0975">Half</option><option value="42.195">Marathon</option></select></label>
+            <option value="21.0975">Half</option><option value="42.195">Marathon</option>
+            <option value="other">Other…</option></select></label>
+          <label>Other distance (km)<input name="other_km" type="number" step="0.01" inputmode="decimal" placeholder="15"></label>
+          <label>Date<input name="date" type="date" value="${localToday()}" max="${localToday()}" required></label>
           <label>Time<input name="time" placeholder="28:30" inputmode="numeric" required></label>
-          <button class="btn primary">Add</button>
+          <button class="btn primary" style="grid-column:1/-1">Add race</button>
         </form>
+        <p class="small muted">Races in your plan are listed automatically when you log their result.</p>
       </details>
     </div>
 
@@ -595,13 +618,22 @@ async function renderProgress() {
   $("#fitForm", el).addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const km = f.get("distance_km") === "other" ? Number(f.get("other_km")) : Number(f.get("distance_km"));
+    if (!km) { toast("Enter the race distance"); return; }
     try {
       await api("/api/fitness", { method: "POST", body: JSON.stringify({
-        date: localToday(), distance_km: Number(f.get("distance_km")), time: f.get("time") }) });
-      toast("Result added — paces updated");
+        date: f.get("date"), distance_km: km, time: f.get("time"), name: f.get("name") || null }) });
+      toast("Race added — paces updated");
       renderProgress();
     } catch (err) { toast(err.message); }
   });
+  el.querySelectorAll("[data-del-race]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Remove this race from your list?")) return;
+    try {
+      await api(`/api/fitness/${b.dataset.delRace}`, { method: "DELETE" });
+      renderProgress();
+    } catch (err) { toast(err.message); }
+  }));
 }
 
 /* ---------- Weight ---------- */

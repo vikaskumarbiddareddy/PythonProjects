@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS fitness (
     distance_km REAL NOT NULL,
     time_s INTEGER NOT NULL,
     vdot REAL NOT NULL,
-    source TEXT NOT NULL
+    source TEXT NOT NULL,
+    name TEXT  -- for races added by hand, e.g. "City 10K"
 );
 CREATE TABLE IF NOT EXISTS weights (
     id INTEGER PRIMARY KEY,
@@ -125,6 +126,8 @@ def _migrate(conn) -> None:
                       ("moved_to", "TEXT"), ("replaced", "TEXT"), ("original", "TEXT")):
         if col not in have:
             conn.execute(f"ALTER TABLE workouts ADD COLUMN {col} {decl}")
+    if "name" not in {r["name"] for r in conn.execute("PRAGMA table_info(fitness)")}:
+        conn.execute("ALTER TABLE fitness ADD COLUMN name TEXT")
 
 
 def _apply_revisions(conn, today: date | None = None) -> None:
