@@ -475,7 +475,8 @@ def test_revision_upgrades_existing_phone_install(tmp_path, monkeypatch):
     assert rows["2026-12-06"]["title"] == "HALF MARATHON RACE"
     assert rows["2026-11-21"]["title"] == "Long run 18 km"
     assert rows["2026-10-31"]["title"] == "Long run 12 km"  # past days untouched
-    assert settings["plan_revision"] == 2 and settings["half_goal_s"] == 8100 and settings["max_hr"] == 183
+    # Upgrading from the first version applies every revision, ending on the Jan 31 race goal.
+    assert settings["plan_revision"] == 3 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
     assert initial["time_s"] == 8400 and round(initial["vdot"], 1) == 30.3
     with db.connect() as conn:  # running it again changes nothing
         before = [dict(r) for r in conn.execute("SELECT * FROM workouts")]
@@ -776,3 +777,62 @@ def test_adding_onto_a_two_session_day_keeps_sessions(tmp_path, monkeypatch):
         steps = _json.loads(conn.execute("SELECT steps FROM workouts WHERE date = '2026-11-15'").fetchone()["steps"])
     assert [s["title"] for s in steps if s["type"] == "session"] == [
         "Recovery 5 km", "Easy 7 km + strides", "Cruise intervals 3 x 1.5 km"]
+
+
+# --- Jan 31 half marathon (week 14) -----------------------------------------
+
+JAN_HALF = date(2027, 1, 31)
+
+
+def test_january_half_block():
+    base = generate_plan(START, RACE, date(2026, 10, 29), HALF)
+    plan = generate_plan(START, RACE, date(2026, 10, 29), HALF, JAN_HALF)
+    changed = {n.date: n for o, n in zip(base, plan) if (o.title, o.steps) != (n.title, n.steps)}
+    assert sorted(changed) == [date(2027, 1, 9), date(2027, 1, 19), date(2027, 1, 23), date(2027, 1, 26),
+                               date(2027, 1, 28), date(2027, 1, 30), date(2027, 1, 31), date(2027, 2, 2),
+                               date(2027, 2, 6)]
+    race = changed[JAN_HALF]
+    assert (race.kind, race.test_distance_km, race.steps[0]["zone"], race.shoe) == ("race", 21.0975, "H", MAGIC_SPEED)
+    assert changed[date(2027, 1, 30)].title == "Shakeout 3 km + strides"
+    assert changed[date(2027, 2, 2)].kind == "easy"  # no hard tempo two days after the race
+    assert [w for w in plan if w.date == date(2027, 1, 12)][0].title == "10K time trial"  # checkpoint kept
+    assert not any(w.kind == "test" and w.week == 14 for w in plan)  # the solo test is replaced by the race
+    with pytest.raises(ValueError):
+        generate_plan(START, RACE, half_race_2=date(2027, 1, 30))
+
+
+def test_revision_3_upgrades_a_december_install(tmp_path, monkeypatch):
+    """A phone on revision 2 (Dec race done, some days moved and logged) gets the Jan race block."""
+    import json as _json
+    from app import db, moves
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "dec.db")
+    db.init_db()
+    rev2 = generate_plan(START, RACE, date(2026, 10, 29), HALF)
+    with db.connect() as conn:  # rewind to how revision 2 left it
+        conn.execute("DELETE FROM settings WHERE key = 'half_race_2'")
+        db.set_setting(conn, "plan_revision", 2)
+        db.set_setting(conn, "half_goal_s", 7500)
+        for w in rev2:
+            conn.execute("UPDATE workouts SET title=?, kind=?, steps=?, planned_km=?, test_distance_km=?, shoe=? "
+                         "WHERE date=?", (w.title, w.kind, _json.dumps(w.steps), w.planned_km, w.test_distance_km,
+                                          w.shoe, w.date.isoformat()))
+        conn.execute("UPDATE workouts SET status='done', actual_km=21.05 WHERE date='2026-12-06'")
+        moves.move(conn, "2027-01-26", "2027-01-27", "swap", date(2027, 1, 25))  # a future day already moved
+        db._apply_revisions(conn, today=date(2026, 12, 7))
+        rows = {r["date"]: dict(r) for r in conn.execute("SELECT * FROM workouts")}
+        goal = db.get_setting(conn, "half_goal_s")
+    assert rows["2027-01-31"]["title"] == "HALF MARATHON RACE" and goal == 6840
+    assert rows["2027-01-19"]["title"] == "Half pace 3 x 3 km"
+    assert rows["2026-12-06"]["status"] == "done"  # logged history untouched
+    assert rows["2027-01-27"]["title"] == "Easy + strides (race week)"  # moved days left as the runner set them
+
+
+def test_progress_shows_january_race_after_december(client):
+    with __import__("app.db", fromlist=["x"]).connect() as conn:
+        __import__("app.db", fromlist=["x"]).set_setting(conn, "half_goal_s", 6840)
+    p = client.get("/api/progress?today=2026-12-07").json()
+    h = p["half"]
+    assert h["date"] == "2027-01-31" and h["days"] == 55 and h["goal"] == "1:54:00" and h["goal_pace"] == "5:24"
+    assert [o["time"] for o in h["options"]] == ["1:50:00", "1:54:00", "1:58:00", "2:02:00"]
+    d = client.get("/api/dashboard?today=2026-12-07").json()
+    assert d["next_race"]["date"] == "2027-01-31" and d["next_race"]["label"] == "Half"

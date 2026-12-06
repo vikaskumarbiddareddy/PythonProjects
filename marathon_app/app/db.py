@@ -17,14 +17,16 @@ DEFAULTS = {
     "race_day": "2027-04-25",
     "first_run": "2026-10-29",
     "half_race": "2026-12-06",
+    "half_race_2": "2027-01-31",
     "goal_time_s": 3 * 3600 + 30 * 60,
     "half_goal_s": 2 * 3600 + 15 * 60,  # goal C until the 5K test picks the real one
     "max_hr": paces.max_hr_for_age(36),
     # The 2:30 half was an off day; 2:20 is the agreed starting point.
     "initial_test": {"distance_km": paces.HALF_KM, "time_s": 2 * 3600 + 20 * 60},
 }
-PLAN_KEYS = ("plan_start", "race_day", "first_run", "half_race")
-PLAN_REVISION = 2  # bump when the plan changes; _apply_revisions updates existing installs
+PLAN_KEYS = ("plan_start", "race_day", "first_run", "half_race", "half_race_2")
+PLAN_REVISION = 3  # bump when the plan changes; _apply_revisions updates existing installs
+JAN_HALF_GOAL_S = 1 * 3600 + 54 * 60  # the goal for the Jan 31 race, set by revision 3
 SHOES = [(PEGASUS, 700), (MAGIC_SPEED, 500)]  # name, retire-at km
 
 SCHEMA = """
@@ -143,6 +145,10 @@ def _apply_revisions(conn, today: date | None = None) -> None:
             "UPDATE fitness SET time_s = ?, vdot = ? WHERE source = 'initial' AND time_s = ?",
             (new, paces.vdot_from_race(paces.HALF_KM, new), old),
         )
+    if revision < 3:
+        # Jan 31 half marathon (week 14), raced for 1:54; the Dec 6 race is over.
+        conn.execute("INSERT OR IGNORE INTO settings VALUES ('half_race_2', ?)", (json.dumps(DEFAULTS["half_race_2"]),))
+        set_setting(conn, "half_goal_s", JAN_HALF_GOAL_S)
     plan = generate_plan(*(date.fromisoformat(get_setting(conn, k)) for k in PLAN_KEYS))
     for w in plan:
         if w.date < today:

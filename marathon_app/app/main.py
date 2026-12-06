@@ -84,7 +84,11 @@ def _zones(conn, vdot: float) -> dict:
     return paces.zone_paces(vdot, db.get_setting(conn, "half_goal_s"))
 
 
-HALF_GOALS = [("Stretch", "1:55:00"), ("A", "2:05:00"), ("B", "2:10:00"), ("C", "2:15:00")]
+# Goal choices offered for each half-marathon race (by race date).
+HALF_GOALS = {
+    "2026-12-06": [("Stretch", "1:55:00"), ("A", "2:05:00"), ("B", "2:10:00"), ("C", "2:15:00")],
+    "2027-01-31": [("Stretch", "1:50:00"), ("A", "1:54:00"), ("B", "1:58:00"), ("C", "2:02:00")],
+}
 EASY_KINDS = ("easy", "long", "recovery")
 
 
@@ -226,13 +230,15 @@ def progress_view(today: str | None = None):
 
 def _half_summary(conn, workouts: list[dict], vdot: float, today: date) -> dict | None:
     """The upcoming half-marathon race: chosen goal, prediction and the A/B/C options."""
-    race = next((w for w in workouts if w["kind"] == "race" and (w["test_distance_km"] or 0) < 30), None)
-    if not race:
+    halves = [w for w in workouts if w["kind"] == "race" and (w["test_distance_km"] or 0) < 30]
+    if not halves:
         return None
+    # The next half still to come, else the most recent one.
+    race = next((w for w in halves if w["date"] >= today.isoformat()), halves[-1])
     goal_s = db.get_setting(conn, "half_goal_s")
     predicted_s = paces.predict_time_s(vdot, paces.HALF_KM)
     options = []
-    for label, text in HALF_GOALS:
+    for label, text in HALF_GOALS.get(race["date"], next(iter(HALF_GOALS.values()))):
         s = paces.parse_time(text)
         options.append({
             "label": label, "time": text, "seconds": s, "pace": paces.fmt_pace(s / paces.HALF_KM),
