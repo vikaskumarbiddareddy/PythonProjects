@@ -491,7 +491,7 @@ def test_half_race_result_resets_paces(client):
     assert r.status_code == 200
     p = client.get(f"/api/progress?{t}").json()
     assert p["measured_vdot"] > before and p["tests"][-1]["time"] == "2:08:30"
-    assert p["half"]["result"] is True
+    assert p["half"]["date"] == "2027-01-31"  # once logged, the card moves on to the next race
 
 
 def test_app_files_are_revalidated_and_versioned(client):
@@ -836,3 +836,16 @@ def test_progress_shows_january_race_after_december(client):
     assert [o["time"] for o in h["options"]] == ["1:50:00", "1:54:00", "1:58:00", "2:02:00"]
     d = client.get("/api/dashboard?today=2026-12-07").json()
     assert d["next_race"]["date"] == "2027-01-31" and d["next_race"]["label"] == "Half"
+
+
+def test_logged_race_today_moves_on_to_the_next(client):
+    from app import db
+    with db.connect() as conn:
+        db.set_setting(conn, "half_goal_s", 6840)
+    t = "today=2026-12-06"
+    assert client.get(f"/api/dashboard?{t}").json()["next_race"]["date"] == "2026-12-06"  # race morning
+    client.post(f"/api/workouts/2026-12-06/log?{t}", json={"status": "done", "test_time": "2:04:37"})
+    d = client.get(f"/api/dashboard?{t}").json()
+    assert d["next_race"] == {"date": "2027-01-31", "label": "Half", "days": 56}
+    h = client.get(f"/api/progress?{t}").json()["half"]
+    assert h["date"] == "2027-01-31" and h["goal"] == "1:54:00"

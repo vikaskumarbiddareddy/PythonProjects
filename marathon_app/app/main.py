@@ -115,9 +115,14 @@ def _with_paces(w: dict, zones: dict, today: date, easy_hr: int | None = None) -
     return w
 
 
+def _upcoming(w: dict, today: date) -> bool:
+    """A race still to come: today or later and not yet logged (a race run today moves on)."""
+    return date.fromisoformat(w["date"]) >= today and w["status"] == "planned"
+
+
 def _next_race(workouts: list[dict], today: date) -> dict | None:
     for w in workouts:
-        if w["kind"] == "race" and date.fromisoformat(w["date"]) >= today:
+        if w["kind"] == "race" and _upcoming(w, today):
             label = "Half" if (w["test_distance_km"] or 0) < 30 else "Marathon"
             return {"date": w["date"], "label": label, "days": (date.fromisoformat(w["date"]) - today).days}
     return None
@@ -234,7 +239,7 @@ def _half_summary(conn, workouts: list[dict], vdot: float, today: date) -> dict 
     if not halves:
         return None
     # The next half still to come, else the most recent one.
-    race = next((w for w in halves if w["date"] >= today.isoformat()), halves[-1])
+    race = next((w for w in halves if _upcoming(w, today)), halves[-1])
     goal_s = db.get_setting(conn, "half_goal_s")
     predicted_s = paces.predict_time_s(vdot, paces.HALF_KM)
     options = []
