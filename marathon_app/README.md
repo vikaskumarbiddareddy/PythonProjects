@@ -83,6 +83,13 @@ it are adjusted. The marathon build continues unchanged before and after:
 
 Goal choices on Progress: 1:50 / 1:54 / 1:58 / 2:02. The race result resets marathon paces.
 
+## Eased weeks
+
+A week can be turned into an **eased week** (setting `eased_weeks`), e.g. after a niggle: Tuesday
+becomes an easy 5 km, Thursday an easy run without strides, and the long run stays with permission to
+cut it to 10 km. Races and time trials are never changed. Week 8 (Dec 14-20) is eased for a calf
+(soleus) niggle from Thu Dec 10 (plan revision 4).
+
 ## How the plan adapts
 
 - Workouts are stored by pace *zone* (Easy, Marathon, Threshold, Interval, Repetition), not fixed paces.
