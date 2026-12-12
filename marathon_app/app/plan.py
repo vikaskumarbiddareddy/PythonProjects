@@ -38,6 +38,10 @@ HALF_BLOCK_KM = {3: 36, 4: 38, 5: 32, 6: 37, 7: 25}
 # Only the listed days change; the marathon build around them stays as it was.
 HALF2_RACE_WEEK = 14
 
+# Eased weeks (e.g. coming back from a niggle): Tuesday becomes an easy 5 km, Thursday an
+# easy run without strides, and the long run stays but may be cut short.
+EASED_NOTE = "Eased week (calf): easy effort, no strides or speed work, wear the Pegasus."
+
 
 def phase_for(week: int, half: bool = False) -> str:
     if half and week in HALF_WEEKS:
@@ -284,13 +288,15 @@ def _shoe_for(kind: str, steps) -> str:
 
 
 def generate_plan(start: date, race_day: date, first_run: date | None = None,
-                  half_race: date | None = None, half_race_2: date | None = None) -> list[Workout]:
+                  half_race: date | None = None, half_race_2: date | None = None,
+                  eased_weeks: tuple[int, ...] = ()) -> list[Workout]:
     """start must be a Monday; race_day is the Sunday of week 26.
 
     Runs scheduled before first_run become rest days (an easier entry into week 1).
     half_race, if given, must be the Sunday of week 6 and replaces weeks 3-7 with
     the half-marathon block. half_race_2, if given, must be the Sunday of week 14 and
-    adjusts weeks 11-15 around that race.
+    adjusts weeks 11-15 around that race. eased_weeks are turned into easy weeks
+    (see EASED_NOTE); races and time trials in them are left alone.
     """
     if start.weekday() != 0:
         raise ValueError("Plan must start on a Monday")
@@ -317,10 +323,19 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
         tue_km, thu_km, sun_km = (round(rest_km * f) for f in (0.40, 0.35, 0.25))
         if week == 26:
             tue_km, thu_km, sun_km = 8, 6, 0
+        eased = {}
+        if week in eased_weeks:
+            phase = "Eased week"
+            eased = {1: (1, "easy", "Easy 5 km (no strides)", [run(5)], f"{EASED_NOTE} Stop if it hurts.", None),
+                     3: (3, "easy", f"Easy {thu_km:g} km (no strides)", [run(thu_km)], EASED_NOTE, None)}
 
         def add(offset, kind, title, steps=(), notes="", test_km=None):
             if offset in overrides:
                 offset, kind, title, steps, notes, test_km = overrides[offset]
+            if offset in eased and kind not in ("rest", "test", "race"):
+                offset, kind, title, steps, notes, test_km = eased[offset]
+            elif eased and kind == "long":  # keep the long run, with permission to cut it short
+                notes = f"{EASED_NOTE} Cut it to 10 km if Tuesday or Thursday didn't feel right."
             if first_run and day(offset) < first_run and kind != "rest":
                 kind, title, steps, notes, test_km = "rest", "Rest day", (), f"Training starts {first_run:%A}.", None
             steps = list(steps)
