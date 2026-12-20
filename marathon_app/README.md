@@ -90,6 +90,13 @@ becomes an easy 5 km, Thursday an easy run without strides, and the long run sta
 cut it to 10 km. Races and time trials are never changed. Week 8 (Dec 14-20) is eased for a calf
 (soleus) niggle from Thu Dec 10 (plan revision 4).
 
+## Comeback after a break
+
+`comeback_week` starts a return-to-training ramp: an easy first run on the Sunday before, two lighter
+weeks (easy runs and a 75% long run, then a gentle cruise-interval session and a 90% long run) and a
+slightly trimmed third week, after which the plan continues as written. Races and time trials are never
+changed. Set to week 9 (from Sun Dec 20) after 10 days off with the calf (plan revision 5).
+
 ## How the plan adapts
 
 - Workouts are stored by pace *zone* (Easy, Marathon, Threshold, Interval, Repetition), not fixed paces.

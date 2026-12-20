@@ -42,6 +42,38 @@ HALF2_RACE_WEEK = 14
 # easy run without strides, and the long run stays but may be cut short.
 EASED_NOTE = "Eased week (calf): easy effort, no strides or speed work, wear the Pegasus."
 
+# Coming back after a break: a first easy run on the Sunday before comeback_week, then two
+# lighter weeks and a slightly trimmed third, after which the plan continues as written.
+COMEBACK_NOTE = "Back after a break: easy effort, stop if the calf complains."
+
+
+def _comeback(rel: int, week: int, tue_km: float, thu_km: float, long_km: float, half_race_2: bool) -> dict:
+    """Day specs replacing the plan `rel` weeks after the comeback starts (-1 = the Sunday before)."""
+    if rel == -1:
+        return {6: (6, "recovery", "Easy 5 km (first run back)", [run(5)],
+                    f"{COMEBACK_NOTE} Finish feeling you could do more.", None)}
+    if rel == 0:
+        long = round(long_km * 0.75)
+        return {1: (1, "easy", "Easy 6 km + strides", [run(5.5), strides(4)],
+                    f"{COMEBACK_NOTE} Skip the strides if the calf feels them.", None),
+                3: (3, "easy", f"Easy {round(thu_km * 0.8):g} km", [run(round(thu_km * 0.8))], COMEBACK_NOTE, None),
+                5: (5, "long", f"Long run {long:g} km", [run(long)], COMEBACK_NOTE, None)}
+    if rel == 1:
+        long = round(long_km * 0.9)
+        return {1: (1, "quality", "Cruise intervals 3 x 1.5 km",
+                    quality_session([repeat(3, run(1.5, "T"), jog(120))], 9),
+                    "First workout back: controlled, not all-out.", None),
+                5: (5, "long", f"Long run {long:g} km", [run(long)], "", None)}
+    if rel == 2:
+        long = long_km - 2
+        finish = 4 if half_race_2 and week == 11 else 0
+        return {1: (1, "quality", "Intervals 5 x 1 km", quality_session([repeat(5, run(1, "I"), jog(120))], tue_km),
+                    "", None),
+                5: (5, "long", f"Long run {long:g} km" + (f", last {finish} km @ half pace" if finish else ""),
+                    [run(long - finish), run(finish, "H")] if finish else [run(long)],
+                    "Finish at your half-marathon goal pace: controlled, not racing." if finish else "", None)}
+    return {}
+
 
 def phase_for(week: int, half: bool = False) -> str:
     if half and week in HALF_WEEKS:
@@ -289,14 +321,15 @@ def _shoe_for(kind: str, steps) -> str:
 
 def generate_plan(start: date, race_day: date, first_run: date | None = None,
                   half_race: date | None = None, half_race_2: date | None = None,
-                  eased_weeks: tuple[int, ...] = ()) -> list[Workout]:
+                  eased_weeks: tuple[int, ...] = (), comeback_week: int | None = None) -> list[Workout]:
     """start must be a Monday; race_day is the Sunday of week 26.
 
     Runs scheduled before first_run become rest days (an easier entry into week 1).
     half_race, if given, must be the Sunday of week 6 and replaces weeks 3-7 with
     the half-marathon block. half_race_2, if given, must be the Sunday of week 14 and
     adjusts weeks 11-15 around that race. eased_weeks are turned into easy weeks
-    (see EASED_NOTE); races and time trials in them are left alone.
+    (see EASED_NOTE); races and time trials in them are left alone. comeback_week starts
+    a return-to-training ramp after a break (see _comeback).
     """
     if start.weekday() != 0:
         raise ValueError("Plan must start on a Monday")
@@ -328,6 +361,11 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
             phase = "Eased week"
             eased = {1: (1, "easy", "Easy 5 km (no strides)", [run(5)], f"{EASED_NOTE} Stop if it hurts.", None),
                      3: (3, "easy", f"Easy {thu_km:g} km (no strides)", [run(thu_km)], EASED_NOTE, None)}
+        comeback = {}
+        if comeback_week:
+            comeback = _comeback(week - comeback_week, week, tue_km, thu_km, long_km, bool(half_race_2))
+            if comeback_week <= week <= comeback_week + 1:
+                phase = "Comeback"
 
         def add(offset, kind, title, steps=(), notes="", test_km=None):
             if offset in overrides:
@@ -336,6 +374,8 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
                 offset, kind, title, steps, notes, test_km = eased[offset]
             elif eased and kind == "long":  # keep the long run, with permission to cut it short
                 notes = f"{EASED_NOTE} Cut it to 10 km if Tuesday or Thursday didn't feel right."
+            if offset in comeback and kind not in ("rest", "test", "race"):
+                offset, kind, title, steps, notes, test_km = comeback[offset]
             if first_run and day(offset) < first_run and kind != "rest":
                 kind, title, steps, notes, test_km = "rest", "Rest day", (), f"Training starts {first_run:%A}.", None
             steps = list(steps)

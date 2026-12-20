@@ -476,8 +476,8 @@ def test_revision_upgrades_existing_phone_install(tmp_path, monkeypatch):
     assert rows["2026-11-21"]["title"] == "Long run 18 km"
     assert rows["2026-10-31"]["title"] == "Long run 12 km"  # past days untouched
     # Upgrading from the first version applies every revision, ending on the Jan 31 race goal.
-    assert settings["plan_revision"] == 4 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
-    assert settings["eased_weeks"] == [8]
+    assert settings["plan_revision"] == 5 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
+    assert settings["eased_weeks"] == [8] and settings["comeback_week"] == 9
     assert initial["time_s"] == 8400 and round(initial["vdot"], 1) == 30.3
     with db.connect() as conn:  # running it again changes nothing
         before = [dict(r) for r in conn.execute("SELECT * FROM workouts")]
@@ -930,4 +930,44 @@ def test_revision_4_eases_week_8_on_a_december_install(tmp_path, monkeypatch):
     assert rows["2026-12-17"]["title"] == "Easy 7 km (no strides)"
     assert rows["2026-12-10"]["status"] == "done"  # logged run untouched
     assert rows["2026-12-21"]["title"] == "Recovery 5 km"  # the moved day stays where the runner put it
-    assert rows["2026-12-22"]["title"] == "Intervals 5 x 1 km"  # week 9 unchanged
+    assert rows["2026-12-22"]["title"] == "Easy 6 km + strides"  # revision 5 (comeback) then eases week 9
+
+
+# --- comeback after the calf break (from Sun Dec 20) -------------------------
+
+def test_comeback_ramp():
+    args = (START, RACE, date(2026, 10, 29), HALF, JAN_HALF)
+    before, after = generate_plan(*args, eased_weeks=(8,)), generate_plan(*args, eased_weeks=(8,), comeback_week=9)
+    changed = {n.date: n for o, n in zip(before, after) if (o.title, o.steps) != (n.title, n.steps)}
+    assert sorted(changed) == [date(2026, 12, 20), date(2026, 12, 22), date(2026, 12, 24), date(2026, 12, 26),
+                               date(2026, 12, 29), date(2027, 1, 2), date(2027, 1, 5), date(2027, 1, 9)]
+    assert changed[date(2026, 12, 20)].title == "Easy 5 km (first run back)"
+    assert changed[date(2026, 12, 22)].kind == "easy" and changed[date(2026, 12, 26)].planned_km == 14
+    assert changed[date(2027, 1, 9)].title == "Long run 19 km, last 4 km @ half pace"
+    weekly = defaultdict(float)
+    for w in after:
+        weekly[w.week] += w.planned_km
+    assert [round(weekly[w]) for w in (9, 10, 11)] == [32, 41, 44]  # a steady ramp back
+    # The 10K test, the Jan 31 race and everything from week 12 on are untouched.
+    assert [(o.title, o.steps) for o in before if o.week >= 12] == [(n.title, n.steps) for n in after if n.week >= 12]
+
+
+def test_revision_5_restarts_training_on_a_december_install(tmp_path, monkeypatch):
+    import json as _json
+    from app import db
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "back.db")
+    db.init_db()
+    rev4 = generate_plan(START, RACE, date(2026, 10, 29), HALF, JAN_HALF, eased_weeks=(8,))
+    with db.connect() as conn:
+        db.set_setting(conn, "plan_revision", 4)
+        db.set_setting(conn, "comeback_week", None)
+        for w in rev4:
+            conn.execute("UPDATE workouts SET title=?, kind=?, steps=?, planned_km=?, notes=? WHERE date=?",
+                         (w.title, w.kind, _json.dumps(w.steps), w.planned_km, w.notes, w.date.isoformat()))
+        conn.execute("UPDATE workouts SET status='skipped' WHERE date='2026-12-19'")  # skipped while injured
+        db._apply_revisions(conn, today=date(2026, 12, 20))
+        rows = {r["date"]: dict(r) for r in conn.execute("SELECT * FROM workouts")}
+    assert rows["2026-12-20"]["title"] == "Easy 5 km (first run back)"
+    assert rows["2026-12-22"]["title"] == "Easy 6 km + strides"
+    assert rows["2026-12-19"]["status"] == "skipped" and rows["2026-12-19"]["title"] == "Long run 13 km"
+    assert rows["2027-01-31"]["title"] == "HALF MARATHON RACE"
