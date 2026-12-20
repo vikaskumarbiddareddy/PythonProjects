@@ -22,11 +22,12 @@ DEFAULTS = {
     "half_goal_s": 2 * 3600 + 15 * 60,  # goal C until the 5K test picks the real one
     "max_hr": paces.max_hr_for_age(36),
     "eased_weeks": [],
+    "comeback_week": None,
     # The 2:30 half was an off day; 2:20 is the agreed starting point.
     "initial_test": {"distance_km": paces.HALF_KM, "time_s": 2 * 3600 + 20 * 60},
 }
 PLAN_KEYS = ("plan_start", "race_day", "first_run", "half_race", "half_race_2")
-PLAN_REVISION = 4  # bump when the plan changes; _apply_revisions updates existing installs
+PLAN_REVISION = 5  # bump when the plan changes; _apply_revisions updates existing installs
 JAN_HALF_GOAL_S = 1 * 3600 + 54 * 60  # the goal for the Jan 31 race, set by revision 3
 SHOES = [(PEGASUS, 700), (MAGIC_SPEED, 500)]  # name, retire-at km
 
@@ -112,7 +113,7 @@ def init_db() -> None:
              paces.vdot_from_race(test["distance_km"], test["time_s"])),
         )
         plan = generate_plan(*(date.fromisoformat(DEFAULTS[k]) for k in PLAN_KEYS),
-                             eased_weeks=tuple(DEFAULTS["eased_weeks"]))
+                             eased_weeks=tuple(DEFAULTS["eased_weeks"]), comeback_week=DEFAULTS["comeback_week"])
         conn.executemany(
             """INSERT INTO workouts (date, week, phase, kind, title, steps, shoe, planned_km, notes, test_distance_km)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -157,8 +158,12 @@ def _apply_revisions(conn, today: date | None = None) -> None:
     if revision < 4:
         # Calf niggle on Thu Dec 10: week 8 becomes an eased week.
         set_setting(conn, "eased_weeks", sorted(set(get_setting(conn, "eased_weeks") or []) | {8}))
+    if revision < 5:
+        # Back from the calf niggle on Sun Dec 20 after 10 days off: ramp up from week 9.
+        set_setting(conn, "comeback_week", 9)
     plan = generate_plan(*(date.fromisoformat(get_setting(conn, k)) for k in PLAN_KEYS),
-                         eased_weeks=tuple(get_setting(conn, "eased_weeks") or ()))
+                         eased_weeks=tuple(get_setting(conn, "eased_weeks") or ()),
+                         comeback_week=get_setting(conn, "comeback_week"))
     for w in plan:
         if w.date < today:
             continue
