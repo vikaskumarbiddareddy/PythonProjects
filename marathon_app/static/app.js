@@ -305,7 +305,7 @@ async function renderToday() {
   const d = await api("/api/dashboard");
   const race = d.next_race;
   const countdown = !race ? "" : race.days === 0 ? ` · 🏁 ${race.label} today!` : ` · 🏁 ${race.label} in ${race.days}d`;
-  $("#topWeek").textContent = `Week ${d.week}/26${countdown}`;
+  $("#topWeek").textContent = `Week ${d.week}/${d.total_weeks}${countdown}`;
   $("#topTitle").textContent = fmtDate(d.today, { weekday: "long", day: "numeric", month: "long" });
   $("#streakPill span").textContent = d.streaks.current_days;
 
@@ -344,7 +344,7 @@ async function renderWeek() {
     <div class="week-nav">
       <button class="btn" data-nav="-1" ${d.week <= 1 ? "disabled" : ""} aria-label="Previous week">‹</button>
       <div style="text-align:center"><h2>Week ${d.week} · ${weekRange(d.workouts)}</h2><div class="muted small">${esc(d.phase)}</div></div>
-      <button class="btn" data-nav="1" ${d.week >= 26 ? "disabled" : ""} aria-label="Next week">›</button>
+      <button class="btn" data-nav="1" ${d.week >= d.total_weeks ? "disabled" : ""} aria-label="Next week">›</button>
     </div>
     <div class="card">
       <div class="row between small"><span>${d.done_km} of ${d.planned_km} km</span><span class="muted">${Math.round(d.completion * 100)}% of runs</span></div>
@@ -429,6 +429,8 @@ const STATE_LABEL = { done: "Done", partial: "Partial", rest: "Rest day", missed
 async function renderStreaks() {
   const d = await api("/api/heatmap");
   const s = d.streaks;
+  const weeks = d.days.length / 7;
+  const cols = `grid-template-columns: repeat(${weeks}, minmax(0, 1fr))`;
   const el = $("#view-streaks");
   el.innerHTML = `
     <div class="stats">
@@ -438,12 +440,12 @@ async function renderStreaks() {
       <div class="stat"><div class="v">${s.runs_due ? Math.round((s.runs_done / s.runs_due) * 100) : 100}%</div><div class="l">Runs completed</div></div>
     </div>
     <div class="card">
-      <h3 style="margin-bottom:10px">Training heatmap · 26 weeks</h3>
-      <div class="hm-weeks hm-months">${monthLabels(d.days).map((m) => `<span>${m}</span>`).join("")}</div>
-      <div class="hm-weeks">${Array.from({ length: 26 }, (_, i) => `<span>${(i + 1) % 4 === 1 ? "W" + (i + 1) : ""}</span>`).join("")}</div>
+      <h3 style="margin-bottom:10px">Training heatmap · ${weeks} weeks</h3>
+      <div class="hm-weeks hm-months" style="${cols}">${monthLabels(d.days).map((m) => `<span>${m}</span>`).join("")}</div>
+      <div class="hm-weeks" style="${cols}">${Array.from({ length: weeks }, (_, i) => `<span>${(i + 1) % 4 === 1 ? "W" + (i + 1) : ""}</span>`).join("")}</div>
       <div class="heatmap">
         <div class="hm-days">${DOW.map((n, i) => `<span>${i % 2 === 0 ? n[0] : ""}</span>`).join("")}</div>
-        <div class="hm-grid" role="grid" aria-label="Workout completion heatmap">
+        <div class="hm-grid" role="grid" aria-label="Workout completion heatmap" style="${cols}">
           ${d.days.map((c, i) => `<button class="hm-cell ${c.state}" data-i="${i}"
               aria-label="${fmtDate(c.date)}: ${esc(c.title)} — ${STATE_LABEL[c.state]}"></button>`).join("")}
         </div>
@@ -488,7 +490,9 @@ async function renderProgress() {
             <span class="g-sub">${o.pace}/km · 5K ${o.five_k}</span>
           </button>`).join("")}
       </div>
-      <p class="small muted" style="margin-bottom:0">★ fits your current fitness. Your 5K test on Nov 17 updates it;
+      <p class="small muted" style="margin-bottom:0">★ fits your current fitness.${h.next_test
+        ? ` Your ${esc(h.next_test.title.replace(/ time trial$/, " test"))} on ${fmtDate(h.next_test.date, { day: "numeric", month: "short" })} updates it;`
+        : ""}
         "5K" shows the test time each goal needs. Changing the goal updates every half-pace workout. Re-send the week to your watch afterwards.</p>
     </div>` : ""}
 

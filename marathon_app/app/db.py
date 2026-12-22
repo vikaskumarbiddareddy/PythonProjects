@@ -14,10 +14,12 @@ DB_PATH = Path(os.environ.get("MARATHON_DB", Path(__file__).resolve().parent.par
 
 DEFAULTS = {
     "plan_start": "2026-10-26",
-    "race_day": "2027-04-25",
+    # Marathon moved to Sun June 27 (35-week plan); the Jan 31 half was cancelled and
+    # replaced by a Feb 21 half marathon, which is part of the extended plan.
+    "race_day": "2027-06-27",
     "first_run": "2026-10-29",
     "half_race": "2026-12-06",
-    "half_race_2": "2027-01-31",
+    "half_race_2": None,
     "goal_time_s": 3 * 3600 + 30 * 60,
     "half_goal_s": 2 * 3600 + 15 * 60,  # goal C until the 5K test picks the real one
     "max_hr": paces.max_hr_for_age(36),
@@ -27,7 +29,7 @@ DEFAULTS = {
     "initial_test": {"distance_km": paces.HALF_KM, "time_s": 2 * 3600 + 20 * 60},
 }
 PLAN_KEYS = ("plan_start", "race_day", "first_run", "half_race", "half_race_2")
-PLAN_REVISION = 5  # bump when the plan changes; _apply_revisions updates existing installs
+PLAN_REVISION = 6  # bump when the plan changes; _apply_revisions updates existing installs
 JAN_HALF_GOAL_S = 1 * 3600 + 54 * 60  # the goal for the Jan 31 race, set by revision 3
 SHOES = [(PEGASUS, 700), (MAGIC_SPEED, 500)]  # name, retire-at km
 
@@ -112,7 +114,7 @@ def init_db() -> None:
             (DEFAULTS["plan_start"], test["distance_km"], test["time_s"],
              paces.vdot_from_race(test["distance_km"], test["time_s"])),
         )
-        plan = generate_plan(*(date.fromisoformat(DEFAULTS[k]) for k in PLAN_KEYS),
+        plan = generate_plan(*_plan_dates(DEFAULTS.get),
                              eased_weeks=tuple(DEFAULTS["eased_weeks"]), comeback_week=DEFAULTS["comeback_week"])
         conn.executemany(
             """INSERT INTO workouts (date, week, phase, kind, title, steps, shoe, planned_km, notes, test_distance_km)
@@ -131,6 +133,11 @@ def _migrate(conn) -> None:
             conn.execute(f"ALTER TABLE workouts ADD COLUMN {col} {decl}")
     if "name" not in {r["name"] for r in conn.execute("PRAGMA table_info(fitness)")}:
         conn.execute("ALTER TABLE fitness ADD COLUMN name TEXT")
+
+
+def _plan_dates(get) -> list[date | None]:
+    """The PLAN_KEYS dates (None where a race was removed) from a settings getter."""
+    return [date.fromisoformat(v) if v else None for v in (get(k) for k in PLAN_KEYS)]
 
 
 def _apply_revisions(conn, today: date | None = None) -> None:
@@ -161,12 +168,19 @@ def _apply_revisions(conn, today: date | None = None) -> None:
     if revision < 5:
         # Back from the calf niggle on Sun Dec 20 after 10 days off: ramp up from week 9.
         set_setting(conn, "comeback_week", 9)
-    plan = generate_plan(*(date.fromisoformat(get_setting(conn, k)) for k in PLAN_KEYS),
+    if revision < 6:
+        # Jan 31 race cancelled; Feb 21 half marathon; marathon moved to Sun June 27 (35 weeks).
+        set_setting(conn, "race_day", DEFAULTS["race_day"])
+        set_setting(conn, "half_race_2", None)
+    plan = generate_plan(*_plan_dates(lambda k: get_setting(conn, k)),
                          eased_weeks=tuple(get_setting(conn, "eased_weeks") or ()),
                          comeback_week=get_setting(conn, "comeback_week"))
     for w in plan:
         if w.date < today:
             continue
+        # Days added by a longer plan get a row first, then the usual update fills them in.
+        conn.execute("INSERT OR IGNORE INTO workouts (date, week, phase, kind, title, steps, planned_km) "
+                     "VALUES (?, ?, '', 'rest', '', '[]', 0)", (w.date.isoformat(), w.week))
         conn.execute(
             """UPDATE workouts SET week = ?, phase = ?, kind = ?, title = ?, steps = ?, shoe = ?, planned_km = ?,
                    notes = ?, test_distance_km = ?
