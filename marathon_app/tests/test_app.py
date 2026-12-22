@@ -476,7 +476,7 @@ def test_revision_upgrades_existing_phone_install(tmp_path, monkeypatch):
     assert rows["2026-11-21"]["title"] == "Long run 18 km"
     assert rows["2026-10-31"]["title"] == "Long run 12 km"  # past days untouched
     # Upgrading from the first version applies every revision, ending on the Jan 31 race goal.
-    assert settings["plan_revision"] == 6 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
+    assert settings["plan_revision"] == 7 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
     assert settings["race_day"] == "2027-06-27" and settings["half_race_2"] is None
     assert settings["eased_weeks"] == [8] and settings["comeback_week"] == 9
     assert initial["time_s"] == 8400 and round(initial["vdot"], 1) == 30.3
@@ -995,8 +995,15 @@ def test_extended_season_plan():
     weekly = defaultdict(float)
     for w in plan:
         weekly[w.week] += w.planned_km
-    assert max(weekly.values()) < 70 and max(w.planned_km for w in plan if w.kind == "long") == 32
-    assert all(w.date.weekday() in (0, 2, 4) for w in plan if w.kind == "rest" and w.week >= 12)
+    assert max(weekly.values()) <= 73 and max(w.planned_km for w in plan if w.kind == "long") == 32
+    assert all(w.date.weekday() in (0, 2, 4) for w in plan if w.kind == "rest" and 12 <= w.week <= 18)
+    # Five run days from week 19 (an easy Wednesday); race week stays at four.
+    runs = defaultdict(int)
+    for w in plan:
+        runs[w.week] += w.kind != "rest"
+    assert all(runs[k] == 5 for k in range(19, 35)) and runs[18] == 4 and runs[35] == 4
+    assert all(w.date.weekday() in (0, 4) for w in plan if w.kind == "rest" and 19 <= w.week <= 34)
+    assert by_date[date(2027, 3, 3)].title == "Easy 6 km" and by_date[date(2027, 3, 3)].shoe == PEGASUS
     # Weeks 1-11 are the same as before (the comeback included), so history and the ramp stay put.
     old = generate_plan(START, RACE, date(2026, 10, 29), HALF, eased_weeks=(8,), comeback_week=9)
     assert [(w.date, w.title) for w in plan if w.week <= 11] == [(w.date, w.title) for w in old if w.week <= 11]

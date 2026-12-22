@@ -310,12 +310,16 @@ def _second_half(week: int) -> dict[int, tuple]:
 EXTENDED_WEEKS = 35
 SPRING_FROM_WEEK = 12
 TEST_NOTE = "All-out effort. Your result updates your training paces."
+# From the week after the Feb 21 race, a fifth weekly run: an easy Wednesday (km per week).
+# Race week (35) and the recovery week (18) stay at four days.
+WEDNESDAY_KM = {19: 6, 20: 6, 21: 6, 22: 5, 23: 7, 24: 7, 25: 7, 26: 6, 27: 7, 28: 8, 29: 8, 30: 6,
+                31: 8, 32: 8, 33: 7, 34: 5}
 HALF_KM = 21.0975
 
 
 def _spring_week(week: int) -> tuple[str, dict[int, tuple]]:
     """(phase, {offset: (kind, title, steps, notes, test_km)}) for weeks 12-35. Days not
-    listed are rest days; Sunday defaults to an easy recovery run of `sun` km."""
+    listed are rest days. From week 19 an easy Wednesday run is added (WEDNESDAY_KM)."""
     def q(title, main, km, notes=""):
         return ("quality", title, quality_session(main, km), notes, None)
 
@@ -393,7 +397,12 @@ def _spring_week(week: int) -> tuple[str, dict[int, tuple]]:
             6: ("race", "MARATHON RACE DAY", [run(42.2, "M")],
                 "Start 5-10 s/km slower than goal pace for the first 5 km.", 42.195)}),
     }
-    return weeks[week]
+    phase, days = weeks[week]
+    if week in WEDNESDAY_KM:
+        km = WEDNESDAY_KM[week]
+        days = {**days, 2: ("easy", f"Easy {km:g} km", [run(km)], "Fifth run of the week: easy and conversational.",
+                            None)}
+    return phase, days
 
 
 def _spring_weeks(start: date) -> list[Workout]:
