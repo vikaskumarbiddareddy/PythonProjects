@@ -476,7 +476,8 @@ def test_revision_upgrades_existing_phone_install(tmp_path, monkeypatch):
     assert rows["2026-11-21"]["title"] == "Long run 18 km"
     assert rows["2026-10-31"]["title"] == "Long run 12 km"  # past days untouched
     # Upgrading from the first version applies every revision, ending on the Jan 31 race goal.
-    assert settings["plan_revision"] == 5 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
+    assert settings["plan_revision"] == 6 and settings["half_goal_s"] == 6840 and settings["max_hr"] == 183
+    assert settings["race_day"] == "2027-06-27" and settings["half_race_2"] is None
     assert settings["eased_weeks"] == [8] and settings["comeback_week"] == 9
     assert initial["time_s"] == 8400 and round(initial["vdot"], 1) == 30.3
     with db.connect() as conn:  # running it again changes nothing
@@ -492,7 +493,7 @@ def test_half_race_result_resets_paces(client):
     assert r.status_code == 200
     p = client.get(f"/api/progress?{t}").json()
     assert p["measured_vdot"] > before and p["tests"][-1]["time"] == "2:08:30"
-    assert p["half"]["date"] == "2027-01-31"  # once logged, the card moves on to the next race
+    assert p["half"]["date"] == "2027-02-21"  # once logged, the card moves on to the next race
 
 
 def test_app_files_are_revalidated_and_versioned(client):
@@ -822,21 +823,22 @@ def test_revision_3_upgrades_a_december_install(tmp_path, monkeypatch):
         db._apply_revisions(conn, today=date(2026, 12, 7))
         rows = {r["date"]: dict(r) for r in conn.execute("SELECT * FROM workouts")}
         goal = db.get_setting(conn, "half_goal_s")
-    assert rows["2027-01-31"]["title"] == "HALF MARATHON RACE" and goal == 6840
-    assert rows["2027-01-19"]["title"] == "Half pace 3 x 3 km"
+    # Later revisions apply too: the Jan 31 race was cancelled for the Feb 21 one.
+    assert rows["2027-02-21"]["title"] == "HALF MARATHON RACE" and goal == 6840
+    assert rows["2027-01-31"]["title"] == "Recovery 6 km"
     assert rows["2026-12-06"]["status"] == "done"  # logged history untouched
     assert rows["2027-01-27"]["title"] == "Easy + strides (race week)"  # moved days left as the runner set them
 
 
-def test_progress_shows_january_race_after_december(client):
+def test_progress_shows_next_half_after_december(client):
     with __import__("app.db", fromlist=["x"]).connect() as conn:
         __import__("app.db", fromlist=["x"]).set_setting(conn, "half_goal_s", 6840)
     p = client.get("/api/progress?today=2026-12-07").json()
     h = p["half"]
-    assert h["date"] == "2027-01-31" and h["days"] == 55 and h["goal"] == "1:54:00" and h["goal_pace"] == "5:24"
+    assert h["date"] == "2027-02-21" and h["days"] == 76 and h["goal"] == "1:54:00" and h["goal_pace"] == "5:24"
     assert [o["time"] for o in h["options"]] == ["1:50:00", "1:54:00", "1:58:00", "2:02:00"]
     d = client.get("/api/dashboard?today=2026-12-07").json()
-    assert d["next_race"]["date"] == "2027-01-31" and d["next_race"]["label"] == "Half"
+    assert d["next_race"]["date"] == "2027-02-21" and d["next_race"]["label"] == "Half"
 
 
 def test_logged_race_today_moves_on_to_the_next(client):
@@ -847,9 +849,9 @@ def test_logged_race_today_moves_on_to_the_next(client):
     assert client.get(f"/api/dashboard?{t}").json()["next_race"]["date"] == "2026-12-06"  # race morning
     client.post(f"/api/workouts/2026-12-06/log?{t}", json={"status": "done", "test_time": "2:04:37"})
     d = client.get(f"/api/dashboard?{t}").json()
-    assert d["next_race"] == {"date": "2027-01-31", "label": "Half", "days": 56}
+    assert d["next_race"] == {"date": "2027-02-21", "label": "Half", "days": 77}
     h = client.get(f"/api/progress?{t}").json()["half"]
-    assert h["date"] == "2027-01-31" and h["goal"] == "1:54:00"
+    assert h["date"] == "2027-02-21" and h["goal"] == "1:54:00"
 
 
 # --- races & PRs ------------------------------------------------------------
@@ -970,4 +972,72 @@ def test_revision_5_restarts_training_on_a_december_install(tmp_path, monkeypatc
     assert rows["2026-12-20"]["title"] == "Easy 5 km (first run back)"
     assert rows["2026-12-22"]["title"] == "Easy 6 km + strides"
     assert rows["2026-12-19"]["status"] == "skipped" and rows["2026-12-19"]["title"] == "Long run 13 km"
-    assert rows["2027-01-31"]["title"] == "HALF MARATHON RACE"
+    assert rows["2027-02-21"]["title"] == "HALF MARATHON RACE"  # revision 6 moved the race
+
+
+# --- extended season: Feb 21 half, June 27 marathon --------------------------
+
+JUNE_RACE = date(2027, 6, 27)
+
+
+def test_extended_season_plan():
+    plan = generate_plan(START, JUNE_RACE, date(2026, 10, 29), HALF, eased_weeks=(8,), comeback_week=9)
+    assert len(plan) == 35 * 7 and plan[-1].date == JUNE_RACE and plan[-1].kind == "race"
+    by_date = {w.date: w for w in plan}
+    feb = by_date[date(2027, 2, 21)]
+    assert (feb.kind, feb.test_distance_km, feb.steps[0]["zone"], feb.week) == ("race", 21.0975, "H", 17)
+    assert by_date[date(2027, 2, 20)].title == "Shakeout 3 km + strides"
+    assert by_date[date(2027, 1, 31)].kind == "recovery"  # the cancelled race is gone
+    assert by_date[date(2027, 4, 25)].kind == "recovery"  # the old marathon date is a normal day now
+    tests = [(w.date, w.title) for w in plan if w.kind == "test" and w.date > date(2027, 1, 1)]
+    assert tests == [(date(2027, 1, 12), "10K time trial"), (date(2027, 3, 23), "10K time trial"),
+                     (date(2027, 4, 24), "Half marathon time trial"), (date(2027, 5, 18), "10K time trial")]
+    weekly = defaultdict(float)
+    for w in plan:
+        weekly[w.week] += w.planned_km
+    assert max(weekly.values()) < 70 and max(w.planned_km for w in plan if w.kind == "long") == 32
+    assert all(w.date.weekday() in (0, 2, 4) for w in plan if w.kind == "rest" and w.week >= 12)
+    # Weeks 1-11 are the same as before (the comeback included), so history and the ramp stay put.
+    old = generate_plan(START, RACE, date(2026, 10, 29), HALF, eased_weeks=(8,), comeback_week=9)
+    assert [(w.date, w.title) for w in plan if w.week <= 11] == [(w.date, w.title) for w in old if w.week <= 11]
+
+
+def test_revision_6_extends_a_december_install(tmp_path, monkeypatch):
+    import json as _json
+    from app import db
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "season.db")
+    db.init_db()
+    rev5 = generate_plan(START, RACE, date(2026, 10, 29), HALF, JAN_HALF, eased_weeks=(8,), comeback_week=9)
+    with db.connect() as conn:  # rewind to how revision 5 left it: 26 weeks, Jan 31 race
+        conn.execute("DELETE FROM workouts WHERE date > '2027-04-25'")
+        db.set_setting(conn, "plan_revision", 5)
+        db.set_setting(conn, "race_day", "2027-04-25")
+        db.set_setting(conn, "half_race_2", "2027-01-31")
+        db.set_setting(conn, "comeback_week", 9)
+        db.set_setting(conn, "eased_weeks", [8])
+        for w in rev5:
+            conn.execute("UPDATE workouts SET title=?, kind=?, steps=?, planned_km=?, test_distance_km=? "
+                         "WHERE date=?", (w.title, w.kind, _json.dumps(w.steps), w.planned_km,
+                                          w.test_distance_km, w.date.isoformat()))
+        conn.execute("UPDATE workouts SET status='done', actual_km=5.1 WHERE date='2026-12-20'")  # first run back
+        db._apply_revisions(conn, today=date(2026, 12, 22))
+        rows = {r["date"]: dict(r) for r in conn.execute("SELECT * FROM workouts")}
+    assert len(rows) == 35 * 7 and rows["2027-06-27"]["title"] == "MARATHON RACE DAY"
+    assert rows["2027-02-21"]["title"] == "HALF MARATHON RACE" and rows["2027-01-31"]["kind"] == "recovery"
+    assert rows["2027-04-25"]["kind"] == "recovery" and rows["2027-05-29"]["title"] == "Long run 32 km"
+    assert rows["2026-12-20"]["status"] == "done" and rows["2026-12-26"]["title"] == "Long run 14 km"
+
+
+def test_app_shows_35_weeks(client):
+    t = "today=2026-12-22"
+    d = client.get(f"/api/dashboard?{t}").json()
+    assert d["total_weeks"] == 35 and d["week"] == 9
+    assert d["next_race"] == {"date": "2027-02-21", "label": "Half", "days": 61}
+    assert client.get(f"/api/week?week=35&{t}").json()["workouts"][6]["title"] == "MARATHON RACE DAY"
+    assert len(client.get(f"/api/heatmap?{t}").json()["days"]) == 245
+
+
+def test_race_card_names_the_next_test(client):
+    h = client.get("/api/progress?today=2026-12-22").json()["half"]
+    assert h["next_test"] == {"date": "2027-01-12", "title": "10K time trial"}
+    assert client.get("/api/progress?today=2027-01-13").json()["half"]["next_test"] is None

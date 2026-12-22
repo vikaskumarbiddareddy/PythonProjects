@@ -97,6 +97,23 @@ weeks (easy runs and a 75% long run, then a gentle cruise-interval session and a
 slightly trimmed third week, after which the plan continues as written. Races and time trials are never
 changed. Set to week 9 (from Sun Dec 20) after 10 days off with the calf (plan revision 5).
 
+## 2027 season: Feb 21 half marathon, June 27 marathon
+
+The Jan 31 race was cancelled and the marathon moved to late June, so the plan runs **35 weeks**
+(plan revision 6). Weeks 1-11 are unchanged (including the comeback from week 9); weeks 12-35:
+
+| Weeks | Dates | Focus |
+|---|---|---|
+| 12-16 | Jan 11 - Feb 14 | Half-marathon build: 10K test Jan 12, half-pace work, long runs 16-20 km |
+| 17 | Feb 15-21 | Race week, **half marathon Sun Feb 21** (goal 1:54) |
+| 18 | Feb 22-28 | Recovery |
+| 19-22 | Mar 1-28 | Marathon base, long runs 18-22 km, 10K test Mar 23 |
+| 23-26 | Mar 29 - Apr 25 | Marathon build, long runs 24-28 km, half-marathon time trial Sat Apr 24 |
+| 27-32 | Apr 26 - Jun 6 | Marathon-specific: MP long runs up to 32 km, peak ~64 km/week, 10K test May 18 |
+| 33-35 | Jun 7-27 | Taper, **marathon Sun June 27** |
+
+The marathon date can move when a race is picked.
+
 ## How the plan adapts
 
 - Workouts are stored by pace *zone* (Easy, Marathon, Threshold, Interval, Repetition), not fixed paces.

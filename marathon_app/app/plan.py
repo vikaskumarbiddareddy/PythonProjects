@@ -303,6 +303,114 @@ def _second_half(week: int) -> dict[int, tuple]:
     return {spec[0]: spec for spec in specs.get(week, [])}
 
 
+# --- extended season: Feb 21 half marathon, then a late-June marathon --------
+# After the Jan 31 race was cancelled, the plan runs 35 weeks: weeks 1-11 as before
+# (including the comeback), then weeks 12-35 below, built around a half marathon on
+# Sunday Feb 21 (week 17) and the marathon on Sunday June 27 (week 35).
+EXTENDED_WEEKS = 35
+SPRING_FROM_WEEK = 12
+TEST_NOTE = "All-out effort. Your result updates your training paces."
+HALF_KM = 21.0975
+
+
+def _spring_week(week: int) -> tuple[str, dict[int, tuple]]:
+    """(phase, {offset: (kind, title, steps, notes, test_km)}) for weeks 12-35. Days not
+    listed are rest days; Sunday defaults to an easy recovery run of `sun` km."""
+    def q(title, main, km, notes=""):
+        return ("quality", title, quality_session(main, km), notes, None)
+
+    def easy(km, extra=""):
+        return ("easy", f"Easy {km:g} km{extra}", [run(km), strides(4)] if extra else [run(km)], "", None)
+
+    def steady(km, mp):
+        return ("easy", f"Steady {km:g} km with {mp:g} km @ MP", [run(km - mp - 1), run(mp, "M"), run(1)], "", None)
+
+    def long(km, finish=0, zone="M", notes=""):
+        tag = {"M": "MP", "H": "half pace"}[zone]
+        title = f"Long run {km:g} km" + (f", last {finish:g} km @ {tag}" if finish else "")
+        return ("long", title, [run(km - finish), run(finish, zone)] if finish else [run(km)], notes, None)
+
+    def ten_k():
+        return ("test", "10K time trial", quality_session([run(10, None)], 13.5), TEST_NOTE, 10.0)
+
+    rec = lambda km: ("recovery", f"Recovery {km:g} km", [run(km)], "Very easy. Slower than you think.", None)
+    reps = lambda n, km, zone, jog_s=120: [repeat(n, run(km, zone), jog(jog_s))]
+    weeks = {
+        # Half-marathon build (goal pace = zone H)
+        12: ("Half-marathon build", {1: ten_k(), 3: easy(8), 5: long(16), 6: rec(5)}),
+        13: ("Half-marathon build", {1: q("Tempo 2 x 3 km", reps(2, 3, "T", 180), 11), 3: easy(8, " + strides"),
+                                     5: long(19, 4, "H"), 6: rec(6)}),
+        14: ("Half-marathon build", {1: q("Intervals 6 x 1 km", reps(6, 1, "I"), 11), 3: easy(9),
+                                     5: long(20), 6: rec(6)}),
+        15: ("Half-marathon build", {1: q("Half pace 3 x 3 km", reps(3, 3, "H", 150), 13, "Race pace, relaxed and even."),
+                                     3: easy(8),
+                                     5: long(18, 8, "H", "Race rehearsal: Magic Speed 5, race kit, drinks and gels."),
+                                     6: rec(6)}),
+        16: ("Half-marathon build", {1: q("Tempo 3 x 2 km", reps(3, 2, "T"), 10), 3: easy(7),
+                                     5: long(14, 3, "H"), 6: rec(5)}),
+        17: ("Half-marathon race week", {
+            1: q("Sharpener 4 x 1 km @ half pace", reps(4, 1, "H", 90), 8, "Short and sharp. Race week."),
+            3: easy(6),
+            5: ("easy", "Shakeout 3 km + strides", [run(2), strides(4)], "Loosen up. Lay out your kit.", None),
+            6: ("race", "HALF MARATHON RACE", [run(21.1, "H")],
+                "First 5 km 5-10 s/km slower than goal, settle into goal pace, push from 16 km if you feel strong. "
+                "Your result resets your marathon paces.", HALF_KM)}),
+        18: ("Recovery", {1: ("easy", "Easy 5 km", [run(5)], "Recovery week after the race.", None), 3: easy(7),
+                          5: long(12), 6: rec(5)}),
+        # Marathon base and build (marathon pace = zone M, from your fitness)
+        19: ("Marathon base", {1: easy(8, " + strides"), 3: easy(9), 5: long(18), 6: rec(6)}),
+        20: ("Marathon base", {1: q("Tempo 2 x 3 km", reps(2, 3, "T", 180), 11), 3: easy(9), 5: long(20), 6: rec(7)}),
+        21: ("Marathon base", {1: q("Intervals 5 x 1 km", reps(5, 1, "I"), 10), 3: steady(10, 3),
+                               5: long(22), 6: rec(7)}),
+        22: ("Marathon base", {1: ten_k(), 3: easy(7), 5: long(16), 6: rec(5)}),
+        23: ("Marathon build", {1: q("Tempo 6 km", [run(6, "T")], 10), 3: easy(10), 5: long(24), 6: rec(7)}),
+        24: ("Marathon build", {1: q("Intervals 6 x 1 km", reps(6, 1, "I"), 11), 3: steady(10, 4),
+                                5: long(26, 6), 6: rec(7)}),
+        25: ("Marathon build", {1: q("Tempo 3 x 3 km", reps(3, 3, "T", 150), 13), 3: easy(10),
+                                5: long(28), 6: rec(8)}),
+        26: ("Marathon build", {1: q("Intervals 5 x 1 km", reps(5, 1, "I"), 10), 3: easy(8),
+                                5: ("test", "Half marathon time trial", [wu(1.5), run(21.1, None), cd(1.0)],
+                                    "Race it! Your result updates your training paces.", HALF_KM),
+                                6: rec(4)}),
+        # Marathon-specific
+        27: ("Marathon-specific", {1: easy(8, " + strides"), 3: steady(10, 4), 5: long(26, 8), 6: rec(7)}),
+        28: ("Marathon-specific", {1: q("Tempo 2 x 4 km", reps(2, 4, "T", 180), 13), 3: easy(11),
+                                   5: long(29), 6: rec(8)}),
+        29: ("Marathon-specific", {1: q("Tempo 5 x 1.6 km", reps(5, 1.6, "T"), 13), 3: steady(11, 5),
+                                   5: long(30, 10), 6: rec(8)}),
+        30: ("Marathon-specific", {1: ten_k(), 3: easy(8), 5: long(20), 6: rec(5)}),
+        31: ("Marathon-specific", {1: q("Tempo 3 x 3 km", reps(3, 3, "T", 150), 13), 3: steady(11, 5),
+                                   5: long(32), 6: rec(8)}),
+        32: ("Marathon-specific", {1: q("Marathon pace 12 km", [run(12, "M")], 16), 3: easy(10),
+                                   5: long(28, 14), 6: rec(8)}),
+        # Taper
+        33: ("Taper", {1: q("Tempo 4 x 1.6 km", reps(4, 1.6, "T"), 12), 3: easy(9), 5: long(24, 8), 6: rec(6)}),
+        34: ("Taper", {1: q("Tempo 3 x 2 km", reps(3, 2, "T"), 10), 3: steady(9, 6), 5: long(16), 6: rec(5)}),
+        35: ("Taper", {
+            1: q("Sharpener 4 x 1 km @ MP", reps(4, 1, "M", 90), 8),
+            3: easy(6),
+            5: ("easy", "Shakeout 3 km + strides", [run(2), strides(4)], "Loosen up. Lay out your kit.", None),
+            6: ("race", "MARATHON RACE DAY", [run(42.2, "M")],
+                "Start 5-10 s/km slower than goal pace for the first 5 km.", 42.195)}),
+    }
+    return weeks[week]
+
+
+def _spring_weeks(start: date) -> list[Workout]:
+    out = []
+    for week in range(SPRING_FROM_WEEK, EXTENDED_WEEKS + 1):
+        phase, days = _spring_week(week)
+        monday = start + timedelta(weeks=week - 1)
+        for offset in range(7):
+            kind, title, steps, notes, test_km = days.get(offset, (
+                "rest", "Rest day", [], "Rest before the long run." if offset == 4 else
+                ("Mobility or an easy walk is fine." if offset == 0 else ""), None))
+            shoe = _shoe_for(kind, steps) if kind != "rest" else None
+            out.append(Workout(monday + timedelta(days=offset), week, phase, kind, title, list(steps), shoe,
+                               notes, test_km))
+    return out
+
+
 def _shoe_for(kind: str, steps) -> str:
     fast = {"T", "I", "R", "M", "H"}
 
@@ -322,7 +430,8 @@ def _shoe_for(kind: str, steps) -> str:
 def generate_plan(start: date, race_day: date, first_run: date | None = None,
                   half_race: date | None = None, half_race_2: date | None = None,
                   eased_weeks: tuple[int, ...] = (), comeback_week: int | None = None) -> list[Workout]:
-    """start must be a Monday; race_day is the Sunday of week 26.
+    """start must be a Monday; race_day is the Sunday of week 26, or of week 35 for the
+    extended season (weeks 12-35 from _spring_week, with the Feb 21 half marathon).
 
     Runs scheduled before first_run become rest days (an easier entry into week 1).
     half_race, if given, must be the Sunday of week 6 and replaces weeks 3-7 with
@@ -333,8 +442,11 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
     """
     if start.weekday() != 0:
         raise ValueError("Plan must start on a Monday")
-    if race_day != start + timedelta(weeks=PLAN_WEEKS - 1, days=6):
+    extended = race_day == start + timedelta(weeks=EXTENDED_WEEKS - 1, days=6)
+    if not extended and race_day != start + timedelta(weeks=PLAN_WEEKS - 1, days=6):
         raise ValueError("Race day must be the Sunday of the final plan week")
+    if extended and half_race_2:
+        raise ValueError("The extended plan has its own Feb 21 half marathon")
     if half_race and half_race != start + timedelta(weeks=HALF_RACE_WEEK - 1, days=6):
         raise ValueError(f"Half-marathon race must be the Sunday of week {HALF_RACE_WEEK}")
     if half_race_2 and half_race_2 != start + timedelta(weeks=HALF2_RACE_WEEK - 1, days=6):
@@ -343,6 +455,8 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
     workouts: list[Workout] = []
     for i, (week_km, long_km) in enumerate(WEEKS):
         week = i + 1
+        if extended and week >= SPRING_FROM_WEEK:
+            break
         monday = start + timedelta(weeks=i)
         phase = phase_for(week, half=bool(half_race))
         overrides = _second_half(week) if half_race_2 else {}
@@ -420,4 +534,6 @@ def generate_plan(start: date, race_day: date, first_run: date | None = None,
 
         add(6, "recovery", f"Recovery {sun_km:g} km", [run(sun_km)],
             notes="Very easy. Slower than you think.")
+    if extended:
+        workouts += _spring_weeks(start)
     return workouts

@@ -88,6 +88,7 @@ def _zones(conn, vdot: float) -> dict:
 HALF_GOALS = {
     "2026-12-06": [("Stretch", "1:55:00"), ("A", "2:05:00"), ("B", "2:10:00"), ("C", "2:15:00")],
     "2027-01-31": [("Stretch", "1:50:00"), ("A", "1:54:00"), ("B", "1:58:00"), ("C", "2:02:00")],
+    "2027-02-21": [("Stretch", "1:50:00"), ("A", "1:54:00"), ("B", "1:58:00"), ("C", "2:02:00")],
 }
 EASY_KINDS = ("easy", "long", "recovery")
 
@@ -135,9 +136,13 @@ def _get(conn, day: str) -> dict:
     return db.row_to_workout(row)
 
 
+def _total_weeks(conn) -> int:
+    return conn.execute("SELECT MAX(week) FROM workouts").fetchone()[0]
+
+
 def _week_number(conn, today: date) -> int:
     start = date.fromisoformat(db.get_setting(conn, "plan_start"))
-    return max(1, min(26, (today - start).days // 7 + 1))
+    return max(1, min(_total_weeks(conn), (today - start).days // 7 + 1))
 
 
 # --- read endpoints ---------------------------------------------------------
@@ -157,6 +162,7 @@ def dashboard(today: str | None = None):
         return {
             "today": t.isoformat(),
             "week": _week_number(conn, t),
+            "total_weeks": _total_weeks(conn),
             "days_to_race": (race_day - t).days,
             "next_race": _next_race(workouts, t),
             "late_run": _late_run(conn),
@@ -170,7 +176,7 @@ def dashboard(today: str | None = None):
 
 
 @app.get("/api/week")
-def week(today: str | None = None, week: int | None = Query(None, ge=1, le=26)):
+def week(today: str | None = None, week: int | None = Query(None, ge=1, le=60)):
     t = _today(today)
     with db.connect() as conn:
         workouts = _all(conn)
@@ -180,6 +186,7 @@ def week(today: str | None = None, week: int | None = Query(None, ge=1, le=26)):
         items = [_with_paces(w, zones, t, easy_hr) for w in workouts if w["week"] == n]
         return {
             "week": n,
+            "total_weeks": _total_weeks(conn),
             "phase": items[0]["phase"],
             "planned_km": round(sum(w["planned_km"] for w in items), 1),
             "done_km": round(sum(w["actual_km"] or (w["planned_km"] if w["status"] == "done" else 0)
@@ -262,6 +269,8 @@ def _half_summary(conn, workouts: list[dict], vdot: float, today: date) -> dict 
         "options": options,
         "recommended": recommended,
         "result": race["status"] == "done",
+        "next_test": next(({"date": w["date"], "title": w["title"]} for w in workouts
+                           if w["kind"] == "test" and _upcoming(w, today) and w["date"] < race["date"]), None),
     }
 
 
@@ -365,7 +374,7 @@ def delete_fitness(entry_id: int):
 
 class PushIn(BaseModel):
     date: str | None = None
-    week: int | None = Field(None, ge=1, le=26)
+    week: int | None = Field(None, ge=1, le=60)
 
 
 @app.post("/api/garmin/push")
