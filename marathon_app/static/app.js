@@ -413,24 +413,15 @@ async function renderWeek() {
 
 /* ---------- Streaks / heatmap ---------- */
 
-// One label per heatmap column: a week belongs to the month of its Thursday, and a
-// column is labelled where that month changes, unless the next change is too close to fit.
-function monthLabels(days) {
-  const weeks = days.length / 7;
-  const labels = Array.from({ length: weeks }, (_, i) => {
-    const month = MONTH(days[i * 7 + 3].date);
-    return i === 0 || month !== MONTH(days[i * 7 - 4].date) ? month : "";
-  });
-  return labels.map((m, i) => (m && labels.slice(i + 1, i + 3).some(Boolean) ? "" : m));
-}
-
 const STATE_LABEL = { done: "Done", partial: "Partial", rest: "Rest day", missed: "Missed", today: "Today — pending", future: "Upcoming" };
 
 async function renderStreaks() {
   const d = await api("/api/heatmap");
   const s = d.streaks;
-  const weeks = d.days.length / 7;
-  const cols = `grid-template-columns: repeat(${weeks}, minmax(0, 1fr))`;
+  const months = calendarMonths(d.days);
+  const thisMonth = localToday().slice(0, 7);
+  let current = months.findIndex((m) => m.key === (state.calMonth || thisMonth));
+  if (current < 0) current = thisMonth < months[0].key ? 0 : months.length - 1;
   const el = $("#view-streaks");
   el.innerHTML = `
     <div class="stats">
@@ -440,16 +431,23 @@ async function renderStreaks() {
       <div class="stat"><div class="v">${s.runs_due ? Math.round((s.runs_done / s.runs_due) * 100) : 100}%</div><div class="l">Runs completed</div></div>
     </div>
     <div class="card">
-      <h3 style="margin-bottom:10px">Training heatmap · ${weeks} weeks</h3>
-      <div class="hm-weeks hm-months" style="${cols}">${monthLabels(d.days).map((m) => `<span>${m}</span>`).join("")}</div>
-      <div class="hm-weeks" style="${cols}">${Array.from({ length: weeks }, (_, i) => `<span>${(i + 1) % 4 === 1 ? "W" + (i + 1) : ""}</span>`).join("")}</div>
-      <div class="heatmap">
-        <div class="hm-days">${DOW.map((n, i) => `<span>${i % 2 === 0 ? n[0] : ""}</span>`).join("")}</div>
-        <div class="hm-grid" role="grid" aria-label="Workout completion heatmap" style="${cols}">
-          ${d.days.map((c, i) => `<button class="hm-cell ${c.state}" data-i="${i}"
-              aria-label="${fmtDate(c.date)}: ${esc(c.title)} — ${STATE_LABEL[c.state]}"></button>`).join("")}
-        </div>
+      <div class="cal-head">
+        <button class="btn" id="calPrev" aria-label="Previous month">‹</button>
+        <div style="text-align:center"><h3 id="calTitle"></h3><div class="small muted" id="calSummary"></div></div>
+        <button class="btn" id="calNext" aria-label="Next month">›</button>
       </div>
+      <div class="cal-dows">${DOW.map((n) => `<span>${n[0]}</span>`).join("")}</div>
+      <div class="cal-scroller" id="calScroller">
+        ${months.map((m) => `
+          <div class="cal-month" role="grid" aria-label="${m.label}">
+            ${Array.from({ length: m.lead }, () => `<span class="cal-blank"></span>`).join("")}
+            ${m.cells.map(({ c, i }) => `<button class="cal-day ${c.state}" data-i="${i}"
+                aria-label="${fmtDate(c.date)}: ${esc(c.title)} — ${STATE_LABEL[c.state]}">${Number(c.date.slice(8))}</button>`).join("")}
+          </div>`).join("")}
+      </div>
+      <input type="range" id="calSlider" class="cal-slider" min="0" max="${months.length - 1}" step="1"
+        aria-label="Month" value="${current}">
+      <div class="row between small muted"><span>${months[0].short}</span><span>${months[months.length - 1].short}</span></div>
       <div class="legend">
         <span><i style="background:var(--hm-done)"></i>Done</span>
         <span><i style="background:var(--hm-partial)"></i>Partial</span>
@@ -457,15 +455,70 @@ async function renderStreaks() {
         <span><i style="box-shadow:inset 0 0 0 1.5px var(--critical)"></i>Missed</span>
         <span><i style="box-shadow:inset 0 0 0 1px var(--border)"></i>Upcoming</span>
       </div>
-      <div class="hm-tip muted" id="hmTip">Tap a square to see that day. Rest days keep your streak alive.</div>
+      <div class="hm-tip muted" id="hmTip">Swipe or slide between months. Tap a day to see it. Rest days keep your streak alive.</div>
     </div>`;
 
-  el.querySelectorAll(".hm-cell").forEach((cell) => cell.addEventListener("click", () => {
-    el.querySelectorAll(".hm-cell.sel").forEach((c) => c.classList.remove("sel"));
+  const scroller = $("#calScroller", el), slider = $("#calSlider", el);
+  // scroll: "smooth"/"auto" moves the strip there; "none" only updates the labels (used while swiping,
+  // so a swipe or a smooth scroll in progress is never redirected).
+  const showMonth = (idx, scroll) => {
+    idx = Math.max(0, Math.min(months.length - 1, idx));
+    state.calMonth = months[idx].key;
+    slider.value = idx;
+    $("#calTitle").textContent = months[idx].label;
+    $("#calSummary").textContent = months[idx].summary;
+    $("#calPrev").disabled = idx === 0;
+    $("#calNext").disabled = idx === months.length - 1;
+    const left = idx * scroller.clientWidth;
+    if (scroll !== "none" && Math.abs(scroller.scrollLeft - left) > 2) scroller.scrollTo({ left, behavior: scroll });
+  };
+  let ticking = false;
+  scroller.addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const idx = Math.round(scroller.scrollLeft / scroller.clientWidth);
+      if (months[idx] && months[idx].key !== state.calMonth) showMonth(idx, "none");
+    });
+  });
+  slider.addEventListener("input", () => showMonth(Number(slider.value), "smooth"));
+  $("#calPrev").addEventListener("click", () => showMonth(Number(slider.value) - 1, "smooth"));
+  $("#calNext").addEventListener("click", () => showMonth(Number(slider.value) + 1, "smooth"));
+  showMonth(current, "auto");
+
+  el.querySelectorAll(".cal-day").forEach((cell) => cell.addEventListener("click", () => {
+    el.querySelectorAll(".cal-day.sel").forEach((c) => c.classList.remove("sel"));
     cell.classList.add("sel");
     const c = d.days[cell.dataset.i];
     $("#hmTip").innerHTML = `<b>${fmtDate(c.date)}</b> · Week ${c.week}<br>${esc(c.title)}${c.km ? ` · ${c.km} km` : ""} — <b>${STATE_LABEL[c.state]}</b>`;
   }));
+}
+
+// The plan's days grouped by calendar month, each with the blank cells before its 1st (weeks start Monday).
+function calendarMonths(days) {
+  const months = [];
+  days.forEach((c, i) => {
+    const key = c.date.slice(0, 7);
+    let m = months[months.length - 1];
+    if (!m || m.key !== key) {
+      const first = new Date(key + "-01T12:00:00");
+      m = { key, cells: [], lead: (first.getDay() + 6) % 7,
+            label: first.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+            short: first.toLocaleDateString(undefined, { month: "short", year: "numeric" }) };
+      months.push(m);
+    }
+    m.cells.push({ c, i });
+  });
+  for (const m of months) {
+    // A plan that starts mid-month gets blanks for the earlier days too.
+    m.lead += Number(m.cells[0].c.date.slice(8)) - 1;
+    const runs = m.cells.filter(({ c }) => c.state !== "rest" && c.state !== "future");
+    const done = runs.filter(({ c }) => c.state === "done" || c.state === "partial");
+    const km = done.reduce((t, { c }) => t + (c.km || 0), 0);
+    m.summary = runs.length ? `${done.length} of ${runs.length} runs · ${Math.round(km)} km` : "Upcoming";
+  }
+  return months;
 }
 
 /* ---------- Progress ---------- */

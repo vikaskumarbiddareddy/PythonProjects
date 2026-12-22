@@ -29,7 +29,7 @@ DEFAULTS = {
     "initial_test": {"distance_km": paces.HALF_KM, "time_s": 2 * 3600 + 20 * 60},
 }
 PLAN_KEYS = ("plan_start", "race_day", "first_run", "half_race", "half_race_2")
-PLAN_REVISION = 6  # bump when the plan changes; _apply_revisions updates existing installs
+PLAN_REVISION = 7  # bump when the plan changes; _apply_revisions updates existing installs
 JAN_HALF_GOAL_S = 1 * 3600 + 54 * 60  # the goal for the Jan 31 race, set by revision 3
 SHOES = [(PEGASUS, 700), (MAGIC_SPEED, 500)]  # name, retire-at km
 
@@ -172,6 +172,7 @@ def _apply_revisions(conn, today: date | None = None) -> None:
         # Jan 31 race cancelled; Feb 21 half marathon; marathon moved to Sun June 27 (35 weeks).
         set_setting(conn, "race_day", DEFAULTS["race_day"])
         set_setting(conn, "half_race_2", None)
+    # Revision 7 (five run days from week 19) is a plan change only: the regeneration below applies it.
     plan = generate_plan(*_plan_dates(lambda k: get_setting(conn, k)),
                          eased_weeks=tuple(get_setting(conn, "eased_weeks") or ()),
                          comeback_week=get_setting(conn, "comeback_week"))

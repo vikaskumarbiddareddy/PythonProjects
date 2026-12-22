@@ -8,7 +8,8 @@ starting from a 2:20 half marathon, with a half marathon on Sun Dec 6, working t
 - **Today** – the day's workout with pace targets, which shoe to wear, one-tap Done / Partial / Skip,
   optional details (distance, time, effort), and **Send to watch**.
 - **Week** – the 7-day plan, planned vs. completed km, tap a day for details, send the whole week to Garmin.
-- **Streaks** – a 26-week heatmap of every day plus current/longest streaks and perfect weeks.
+- **Streaks** – a month calendar of every day (swipe, use the slider or the arrows to change month) plus
+  current/longest streaks and perfect weeks.
   Planned rest days keep your streak alive; a skipped or unlogged run breaks it.
 - **Progress** – predicted marathon time, progress toward 3:30, weight trend, training paces, shoe km, and
   **🏁 Races & PRs**: personal records per distance plus every finished race and time trial (pace, HR,
@@ -111,6 +112,9 @@ The Jan 31 race was cancelled and the marathon moved to late June, so the plan r
 | 23-26 | Mar 29 - Apr 25 | Marathon build, long runs 24-28 km, half-marathon time trial Sat Apr 24 |
 | 27-32 | Apr 26 - Jun 6 | Marathon-specific: MP long runs up to 32 km, peak ~64 km/week, 10K test May 18 |
 | 33-35 | Jun 7-27 | Taper, **marathon Sun June 27** |
+
+From week 19 (Mar 1, the week after the Feb 21 race) there are **five run days**: an easy Wednesday
+run is added (5-8 km), taking the peak weeks to about 70 km (plan revision 7).
 
 The marathon date can move when a race is picked.
 
